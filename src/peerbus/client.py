@@ -18,8 +18,14 @@ class BusError(Exception):
     pass
 
 
+def connection() -> dict[str, Any]:
+    """Where the bus is and how to authenticate: the arguments for every httpx client we open."""
+    token = config.client_token()
+    return {"base_url": config.url(), "headers": {"Authorization": f"Bearer {token}"} if token else {}}
+
+
 def _request(method: str, path: str, **kwargs: Any) -> httpx.Response:
-    with httpx.Client(base_url=config.URL, timeout=10) as c:
+    with httpx.Client(**connection(), timeout=10) as c:
         return c.request(method, path, **kwargs)
 
 
@@ -42,8 +48,10 @@ def _call(method: str, path: str, **kwargs: Any) -> Any:
 
 
 def _alive() -> bool:
+    """Something answers HTTP there; a 401 (wrong token) still means up, so we must not start a second daemon."""
     try:
-        return _request("GET", "/api/v1/peers").is_success
+        _request("GET", "/api/v1/peers")
+        return True
     except httpx.TransportError:
         return False
 
@@ -52,6 +60,8 @@ def ensure_daemon(wait_s: float = 8) -> None:
     """Start the daemon in the background if nothing answers, so no one has to remember to."""
     if _alive():
         return
+    if config.remote():
+        raise BusError(f"cannot reach the bus at {config.url()}")
     config.STATE.mkdir(parents=True, exist_ok=True)
     log = (config.STATE / "daemon.log").open("ab")
     # The same interpreter that runs us, so this works from a clone, uvx, pipx or the Claude plugin alike.
@@ -67,11 +77,13 @@ def ensure_daemon(wait_s: float = 8) -> None:
 
 
 def join(name: str, harness: str, pid: int | None = None) -> dict[str, Any]:
-    return _call("POST", "/api/v1/join", json={"name": name, "harness": harness, "pid": pid})
+    """Join; the reply's `name` is the one to use (the bus suffixes a name another live session holds)."""
+    return _call("POST", "/api/v1/join", json={"name": name, "harness": harness, "pid": pid, "host": config.HOSTNAME})
 
 
 def rename(old: str, new: str, harness: str, pid: int | None = None) -> dict[str, Any]:
-    return _call("POST", "/api/v1/rename", json={"old": old, "new": new, "harness": harness, "pid": pid})
+    body = {"old": old, "new": new, "harness": harness, "pid": pid, "host": config.HOSTNAME}
+    return _call("POST", "/api/v1/rename", json=body)
 
 
 def leave(name: str) -> None:
@@ -107,7 +119,7 @@ def batches(
     timeout = httpx.Timeout(10, read=None)
     while not (stop and stop.is_set()):
         try:
-            with httpx.Client(base_url=config.URL, timeout=timeout) as c, c.stream("GET", path, params=params) as r:
+            with httpx.Client(**connection(), timeout=timeout) as c, c.stream("GET", path, params=params) as r:
                 if opened:
                     opened(c)
                 if r.is_error:

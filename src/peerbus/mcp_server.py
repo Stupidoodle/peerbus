@@ -99,7 +99,7 @@ async def _consume() -> None:
     while True:
         try:
             async with (
-                httpx.AsyncClient(base_url=config.URL, timeout=timeout) as c,
+                httpx.AsyncClient(**client.connection(), timeout=timeout) as c,
                 c.stream("GET", "/api/v1/events", params={"name": state["name"], "mode": "channel"}) as r,
             ):
                 state["stream"] = r
@@ -120,7 +120,8 @@ async def _consume() -> None:
 
 async def _background() -> None:
     await asyncio.to_thread(client.ensure_daemon)
-    await asyncio.to_thread(client.join, state["name"], state["harness"], state["pid"])
+    joined = await asyncio.to_thread(client.join, state["name"], state["harness"], state["pid"])
+    state["name"] = identity.adopt(state["name"], joined["name"])
     state["push"] = detect.channel_enabled()
     log.info("joined as %s (%s), push=%s", state["name"], state["harness"], state["push"])
     if state["push"]:

@@ -84,5 +84,3 @@ def launcher() -> list[str]:
 
 
 CLI = shlex.join(launcher())
-
-URL = os.environ.get("PEERBUS_URL") or LOCAL_URL  # until the client reads url()

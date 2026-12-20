@@ -88,6 +88,13 @@ def claim(preferred: str = "") -> str:
         return name
 
 
+def adopt(name: str, assigned: str) -> str:
+    """Keep the name the bus handed out (it suffixes a name another machine holds) and return it."""
+    if assigned != name:
+        rename(assigned)
+    return assigned
+
+
 def rename(name: str) -> None:
     if (pid := session_pid()) is not None:
         DIR.mkdir(parents=True, exist_ok=True)
