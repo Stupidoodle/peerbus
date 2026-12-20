@@ -109,6 +109,14 @@ def grant_changed(grant_id: str) -> None:
         _request("POST", "/api/v1/grants/kick", json={"grant_id": grant_id})
 
 
+def daemon_version() -> str | None:
+    """The version the bus reports; '' for a daemon too old to say, None if nothing answers."""
+    try:
+        return _request("GET", "/api/v1/whoami").headers.get("x-peerbus-version", "")
+    except httpx.TransportError:
+        return None
+
+
 def open_without_token() -> bool:
     """Whether the bus answers a request that carries no token, as a daemon older than token auth does."""
     try:

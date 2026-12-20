@@ -6,7 +6,10 @@ import getpass
 import json
 import os
 import queue
+import re
 import secrets
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -38,6 +41,44 @@ def _peers(_: argparse.Namespace) -> None:
     for p in client.peers():
         seen = time.strftime("%H:%M:%S", time.localtime(p["last_seen"]))
         print(f"{p['name']:<24} {p.get('host') or '-':<14} {p['harness']:<14} {p['mode'] or 'asleep':<10} seen {seen}")
+    _warn_if_stale()
+
+
+def _older(theirs: str, ours: str) -> bool:
+    def parts(v: str) -> tuple[int, ...]:
+        return tuple(int(x) for x in re.findall(r"\d+", v)[:3]) or (0,)
+
+    return parts(theirs) < parts(ours)
+
+
+def _warn_if_stale() -> None:
+    """This machine's daemon outlives upgrades; say so when it is older than this CLI."""
+    if config.remote() or (theirs := client.daemon_version()) is None or not _older(theirs, _version()):
+        return
+    print(
+        f"note: the bus daemon runs peerbus {theirs or 'older than 0.5'}, this is {_version()}; new features and "
+        f"access rules apply once it restarts: {config.CLI} restart",
+        file=sys.stderr,
+    )
+
+
+def _restart(_: argparse.Namespace) -> None:
+    """Replace this machine's daemon with the installed version; sessions reconnect by themselves."""
+    if config.remote():
+        raise client.BusError(f"the bus at {config.url()} runs on another machine: restart it there")
+    pid = None
+    with contextlib.suppress(client.BusError):
+        pid = client.whoami().get("pid")
+    if not pid:  # a daemon older than whoami: find it by its port
+        out = subprocess.run(["lsof", "-ti", f"tcp:{config.PORT}", "-sTCP:LISTEN"], capture_output=True, text=True, check=False)
+        pid = int(out.stdout.split()[0]) if out.stdout.split() else None
+    if pid:
+        os.kill(pid, signal.SIGTERM)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and client.daemon_version() is not None:
+            time.sleep(0.2)
+    client.ensure_daemon()
+    print(f"bus daemon restarted: peerbus {client.daemon_version()}")
 
 
 def _write_private(path: Path, text: str) -> None:
@@ -55,6 +96,14 @@ def _token(a: argparse.Namespace) -> None:
         _write_private(config.TOKEN_FILE, secrets.token_urlsafe(32))
     print(config.TOKEN_FILE.read_text().strip())
     print(f"on your other machines: {config.CLI} connect <this bus's URL>, then paste the token", file=sys.stderr)
+    if not config.remote() and client.open_without_token():
+        print(
+            f"warning: the running bus answers without a token: it is older than token auth. "
+            f"Restart it before you rely on the token: {config.CLI} restart",
+            file=sys.stderr,
+        )
+
+
 def _connect(a: argparse.Namespace) -> None:
     if a.off:
         config.HUB_FILE.unlink(missing_ok=True)
@@ -275,6 +324,7 @@ def main() -> None:
     cn.add_argument("url", nargs="?", default="", help="the hub, e.g. https://hub.your-tailnet.ts.net")
     cn.add_argument("--off", action="store_true", help="go back to this machine's own bus")
     cn.set_defaults(fn=_connect)
+    sub.add_parser("restart", help="replace this machine's bus daemon with the installed version").set_defaults(fn=_restart)
     access_cli.register(sub)
     st = sub.add_parser("setup", help="wire peerbus into Claude Code, agy and Strix (asks before each change)")
     st.add_argument("--yes", action="store_true", help="accept every step; the optional root step stays off")
