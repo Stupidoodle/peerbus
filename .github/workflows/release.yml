@@ -1,43 +1,67 @@
-# Push a tag vX.Y.Z to publish to PyPI and npm with trusted publishing (OIDC): no tokens stored.
-# One-time setup: add this workflow as a (pending) trusted publisher on pypi.org, environment "pypi";
-# publish npm/ once by hand, then add the workflow as its trusted publisher on npmjs.com, environment "npm".
+# Every push to main: if the conventional commits since the last tag call for a version, cut it:
+# bump the versions, update CHANGELOG.md, tag vX.Y.Z, publish a GitHub Release with the notes.
+# PyPI and npm (trusted publishing, no stored tokens) run once the repo variables PUBLISH_PYPI and
+# PUBLISH_NPM are "true", i.e. after the one-time publisher setup on pypi.org and npmjs.com.
 name: release
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+concurrency:
+  group: release
+  cancel-in-progress: false
 permissions: {}
 jobs:
-  versions:
+  release:
     runs-on: ubuntu-latest
-    permissions: { contents: read }
+    permissions: { contents: write }
+    outputs:
+      released: ${{ steps.version.outputs.released }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
-      - name: Every manifest carries the tag's version
+        with: { fetch-depth: 0 }
+      - uses: astral-sh/setup-uv@v10
+      - name: Smoke check (builds and starts; the only check)
+        run: uv build && uv run --frozen peerbus --version
+      - name: Cut a version if the commits call for one
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          v="${GITHUB_REF_NAME#v}"
-          grep -q "^version = \"$v\"" pyproject.toml
-          grep -q "\"version\": \"$v\"" npm/package.json
-          grep -q "\"version\": \"$v\"" .claude-plugin/plugin.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          before="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+          uvx --from python-semantic-release==10.7.0 semantic-release version
+          after="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+          if [ -n "$after" ] && [ "$after" != "$before" ]; then
+            echo "released=true" >> "$GITHUB_OUTPUT"; echo "tag=$after" >> "$GITHUB_OUTPUT"
+          else
+            echo "released=false" >> "$GITHUB_OUTPUT"
+          fi
   pypi:
-    needs: versions
+    needs: release
+    if: needs.release.outputs.released == 'true' && vars.PUBLISH_PYPI == 'true'
     runs-on: ubuntu-latest
     environment: pypi
     permissions: { contents: read, id-token: write }
     steps:
       - uses: actions/checkout@v7
+        with: { ref: "${{ needs.release.outputs.tag }}" }
       - uses: astral-sh/setup-uv@v10
       - run: uv build
       - run: uv publish --trusted-publishing always
   npm:
-    needs: pypi
+    needs: [release, pypi]
+    if: always() && needs.release.outputs.released == 'true' && vars.PUBLISH_NPM == 'true' && needs.pypi.result != 'failure'
     runs-on: ubuntu-latest
     environment: npm
     permissions: { contents: read, id-token: write }
     steps:
       - uses: actions/checkout@v7
+        with: { ref: "${{ needs.release.outputs.tag }}" }
       - uses: actions/setup-node@v7
         with: { node-version: 24, registry-url: "https://registry.npmjs.org" }
-      - name: Publish unless this version is already on npm (the very first one goes up by hand)
+      - name: Publish unless this version is already on npm
         working-directory: npm
         run: |
           v="$(node -p 'require("./package.json").version')"
