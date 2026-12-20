@@ -1,0 +1,230 @@
+"""Bus daemon: JSON API, one SSE wake stream per listening peer, and a tail stream of all traffic."""
+
+import asyncio
+import json
+import os
+import re
+import time
+from collections import defaultdict
+from collections.abc import AsyncIterator, Callable
+
+import uvicorn
+from sse_starlette import EventSourceResponse
+from starlette.applications import Starlette
+from urllib.parse import urlsplit
+
+from starlette.middleware import Middleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from peerbus import config
+from peerbus.store import Row, Store
+
+ALL = "*"
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,39}$")
+LOCAL_HOSTS = {config.HOST, "127.0.0.1", "localhost", "[::1]", "::1"}
+
+store: Store  # opened by serve(), so importing this module touches no files
+waiters: defaultdict[str, set[asyncio.Event]] = defaultdict(set)
+modes: dict[asyncio.Event, str] = {}  # how each stream wakes its agent: channel, hook or listen
+MODES = ("channel", "hook", "listen")
+
+
+class Rejected(Exception):
+    def __init__(self, status: int, detail: str) -> None:
+        self.status, self.detail = status, detail
+
+
+def listening(name: str) -> bool:
+    return bool(waiters.get(name))
+
+
+def mode(name: str) -> str | None:
+    return next((modes[e] for e in waiters.get(name, ()) if e in modes), None)
+
+
+def alive(pid: int | None) -> bool:
+    if not pid:
+        return True  # joined from a plain shell: no session to watch
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def pid_of(body: dict[str, object]) -> int | None:
+    raw = body.get("pid")
+    return int(raw) if isinstance(raw, int) and raw > 1 else None
+
+
+def notify(name: str) -> None:
+    for key in (name, ALL):
+        for event in waiters.get(key, ()):
+            event.set()
+
+
+def valid_name(raw: object) -> str:
+    name = str(raw or "").strip().lower()
+    if not NAME_RE.match(name):
+        raise Rejected(400, f"bad name {raw!r}: use 1-40 chars of a-z 0-9 . _ -")
+    return name
+
+
+def peers() -> list[Row]:
+    """Peers whose session is still running (or who are listening); ended sessions drop off."""
+    rows = []
+    for p in store.peers():
+        pid = p.pop("pid")
+        if listening(p["name"]) or alive(pid):
+            rows.append({**p, "listening": listening(p["name"]), "mode": mode(p["name"])})
+    return rows
+
+
+async def stream(key: str, fetch: Callable[[int], list[Row]], how: str = "") -> AsyncIterator[dict[str, str]]:
+    event = asyncio.Event()
+    waiters[key].add(event)
+    if how:
+        modes[event] = how
+    after = 0
+    try:
+        while True:
+            event.clear()
+            batch = fetch(after)
+            if batch:
+                after = batch[-1]["seq"]
+                yield {"event": "messages", "id": str(after), "data": json.dumps(batch)}
+                continue
+            await event.wait()
+    finally:
+        waiters[key].discard(event)
+        modes.pop(event, None)
+
+
+async def join(request: Request) -> JSONResponse:
+    body = await request.json()
+    name = valid_name(body.get("name"))
+    store.join(name, str(body.get("harness") or "unknown")[:40], pid_of(body))
+    return JSONResponse({"name": name, "peers": peers()})
+
+
+async def rename(request: Request) -> JSONResponse:
+    body = await request.json()
+    old, new = valid_name(body.get("old")), valid_name(body.get("new"))
+    store.rename(old, new, str(body.get("harness") or "unknown")[:40], pid_of(body))
+    notify(new)
+    return JSONResponse({"name": new, "peers": peers()})
+
+
+async def leave(request: Request) -> JSONResponse:
+    body = await request.json()
+    store.leave(valid_name(body.get("name")))
+    return JSONResponse({"ok": True})
+
+
+async def list_peers(_: Request) -> JSONResponse:
+    return JSONResponse(peers())
+
+
+async def send(request: Request) -> JSONResponse:
+    body = await request.json()
+    sender, to, text = valid_name(body.get("sender")), valid_name(body.get("to")), str(body.get("text") or "")
+    if not text.strip() or len(text) > config.MAX_TEXT:
+        raise Rejected(400, f"text must be 1-{config.MAX_TEXT} chars")
+    if not store.has(to):
+        raise Rejected(404, f"no peer named {to!r}; peers: {[p['name'] for p in store.peers()]}")
+    window_start = time.time() - config.PAIR_WINDOW_S
+    if config.PAIR_LIMIT > 0 and store.pair_count(sender, to, window_start) >= config.PAIR_LIMIT:
+        raise Rejected(429, f"loop guard: {config.PAIR_LIMIT} messages between {sender} and {to} in 10 min")
+    store.ensure(sender)
+    seq = store.add(sender, to, text)
+    notify(to)
+    return JSONResponse({"seq": seq, "to": to, "listening": listening(to)})
+
+
+async def ack(request: Request) -> JSONResponse:
+    body = await request.json()
+    store.ack(valid_name(body.get("name")), [int(s) for s in body.get("seqs", [])])
+    return JSONResponse({"ok": True})
+
+
+async def history(request: Request) -> JSONResponse:
+    name = valid_name(request.query_params.get("name"))
+    return JSONResponse(store.history(name, int(request.query_params.get("limit", "20"))))
+
+
+async def events(request: Request) -> EventSourceResponse:
+    name = valid_name(request.query_params.get("name"))
+    how = request.query_params.get("mode", "listen")
+    if how not in MODES:
+        raise Rejected(400, f"mode must be one of {MODES}")
+    store.ensure(name)
+    store.touch(name)
+    return EventSourceResponse(stream(name, lambda after: store.pending(name, after), how), ping=15)
+
+
+async def tail(_: Request) -> EventSourceResponse:
+    start = store.last_seq()
+    return EventSourceResponse(stream(ALL, lambda after: store.since(max(after, start))), ping=15)
+
+
+def _hostname(netloc: str) -> str:
+    """Host without its port: '[::1]:7878' -> '[::1]', '127.0.0.1:7878' -> '127.0.0.1'."""
+    if netloc.startswith("["):
+        return netloc[: netloc.find("]") + 1]
+    return netloc.rsplit(":", 1)[0] if netloc.count(":") == 1 else netloc
+
+
+class LocalOnly:
+    """Raw ASGI guard (no buffering, safe for SSE): local Host only, and no writes from other websites.
+
+    The Host check stops DNS rebinding; refusing cross-site POSTs stops a web page from typing into
+    agents. Browser GETs pass, so the API (and a future web UI) can be opened in a tab.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            h = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
+            origin = h.get("origin")
+            foreign = h.get("sec-fetch-site") in ("cross-site", "same-site") or bool(
+                origin and _hostname(urlsplit(origin).netloc) not in LOCAL_HOSTS
+            )
+            if _hostname(h.get("host", "")) not in LOCAL_HOSTS or (scope["method"] != "GET" and foreign):
+                await JSONResponse({"error": "local clients only"}, status_code=403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+async def on_rejected(_: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, Rejected)
+    return JSONResponse({"error": exc.detail}, status_code=exc.status)
+
+
+app = Starlette(
+    routes=[
+        Route("/api/v1/join", join, methods=["POST"]),
+        Route("/api/v1/leave", leave, methods=["POST"]),
+        Route("/api/v1/rename", rename, methods=["POST"]),
+        Route("/api/v1/peers", list_peers),
+        Route("/api/v1/send", send, methods=["POST"]),
+        Route("/api/v1/ack", ack, methods=["POST"]),
+        Route("/api/v1/history", history),
+        Route("/api/v1/events", events),
+        Route("/api/v1/tail", tail),
+    ],
+    middleware=[Middleware(LocalOnly)],
+    exception_handlers={Rejected: on_rejected},
+)
+
+
+def serve() -> None:
+    global store
+    store = Store(config.DB_PATH)
+    uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="info")
