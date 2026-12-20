@@ -99,7 +99,7 @@ def held_by_other(name: str, host: str | None, pid: int | None) -> bool:
         return False  # free, ended, or a sender-only row nobody owns
     if host and row["host"] != host:
         return True
-    return bool(pid and row["pid"] and row["pid"] != pid)
+    return row["pid"] != pid  # same machine: a session (or a shell join, pid None) owns its name
 
 
 def free_name(name: str, host: str | None, pid: int | None) -> str:
@@ -153,16 +153,22 @@ async def join(request: Request) -> JSONResponse:
 async def rename(request: Request) -> JSONResponse:
     body = await request.json()
     pid, host = pid_of(body), host_of(body)
-    old = valid_name(body.get("old"))
-    new = old if valid_name(body.get("new")) == old else free_name(valid_name(body.get("new")), host, pid)
-    store.rename(old, new, str(body.get("harness") or "unknown")[:40], pid, host)
+    old, harness = valid_name(body.get("old")), str(body.get("harness") or "unknown")[:40]
+    if held_by_other(old, host, pid):  # not ours to move: join under the new name, leave `old` and its mail alone
+        new = free_name(valid_name(body.get("new")), host, pid)
+        store.join(new, harness, pid, host)
+    else:
+        new = old if valid_name(body.get("new")) == old else free_name(valid_name(body.get("new")), host, pid)
+        store.rename(old, new, harness, pid, host)
     notify(new)
     return JSONResponse({"name": new, "peers": peers()})
 
 
 async def leave(request: Request) -> JSONResponse:
     body = await request.json()
-    store.leave(valid_name(body.get("name")))
+    name, pid = valid_name(body.get("name")), pid_of(body)
+    if not (pid and held_by_other(name, host_of(body), pid)):  # a session leaving only takes its own name off
+        store.leave(name)
     return JSONResponse({"ok": True})
 
 
@@ -176,7 +182,7 @@ async def send(request: Request) -> JSONResponse:
     if not text.strip() or len(text) > config.MAX_TEXT:
         raise Rejected(400, f"text must be 1-{config.MAX_TEXT} chars")
     if not store.has(to):
-        raise Rejected(404, f"no peer named {to!r}; peers: {[p['name'] for p in store.peers()]}")
+        raise Rejected(404, f"no peer named {to!r}; peers: {[p['name'] for p in peers()]}")
     window_start = time.time() - config.PAIR_WINDOW_S
     if config.PAIR_LIMIT > 0 and store.pair_count(sender, to, window_start) >= config.PAIR_LIMIT:
         raise Rejected(429, f"loop guard: {config.PAIR_LIMIT} messages between {sender} and {to} in 10 min")

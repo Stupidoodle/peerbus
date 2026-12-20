@@ -1,6 +1,7 @@
 """peerbus command line: run the daemon, join, send, listen (the wake primitive), tail, or serve MCP."""
 
 import argparse
+import contextlib
 import getpass
 import json
 import os
@@ -20,7 +21,7 @@ lazy from peerbus import setup
 
 
 def _join(a: argparse.Namespace) -> None:
-    joined = client.join(a.name, a.harness or detect.harness())
+    joined = client.join(a.name, a.harness or detect.harness(), identity.session_pid())
     name = identity.adopt(a.name, joined["name"])
     print(f"joined as {name}. peers: {', '.join(p['name'] for p in joined['peers'])}")
     print(f"arm your wake listener as a BACKGROUND task: {config.CLI} listen {name}")
@@ -132,7 +133,9 @@ def _hook_listen() -> None:
 def _hook_wait(name: str, pid: int | None) -> None:
     while True:
         got = _wait_watching(name, pid)
-        if got is None:
+        if got is None:  # the session ended: free its name now, not after the remote TTL
+            with contextlib.suppress(client.BusError):
+                client.leave(name, pid)
             return
         if isinstance(got, str):
             name = got

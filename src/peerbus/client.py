@@ -86,8 +86,9 @@ def rename(old: str, new: str, harness: str, pid: int | None = None) -> dict[str
     return _call("POST", "/api/v1/rename", json=body)
 
 
-def leave(name: str) -> None:
-    _call("POST", "/api/v1/leave", json={"name": name})
+def leave(name: str, pid: int | None = None) -> None:
+    """Take `name` off the bus; with a session pid, only if that session still owns it."""
+    _call("POST", "/api/v1/leave", json={"name": name, "pid": pid, "host": config.HOSTNAME})
 
 
 def peers() -> list[dict[str, Any]]:
