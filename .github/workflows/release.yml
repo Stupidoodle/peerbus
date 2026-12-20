@@ -61,6 +61,35 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv build
       - run: uv publish --trusted-publishing always
+  mcp-registry:
+    # The official MCP registry; it checks the mcp-name line in the PyPI description, so PyPI goes first.
+    needs: [release, pypi]
+    runs-on: ubuntu-latest
+    permissions: { contents: read, id-token: write }
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.41
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ needs.release.outputs.tag }}" }
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl -fsSL -o "$archive" "$base/$archive"
+          curl -fsSL -o "$archive.sigstore.json" "$base/$archive.sigstore.json"
+          cosign verify-blob --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$archive"
+          tar xzf "$archive" mcp-publisher
+      - name: Wait until PyPI serves this version
+        timeout-minutes: 10
+        run: |
+          v="$(jq -r .version server.json)"
+          until curl -fsS -o /dev/null "https://pypi.org/pypi/peerbus/$v/json"; do sleep 15; done
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish
   npm:
     needs: [release, pypi]
     if: always() && needs.release.outputs.released == 'true' && vars.PUBLISH_NPM == 'true' && needs.pypi.result != 'failure'

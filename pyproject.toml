@@ -44,6 +44,7 @@ version_variables = [
     "npm/package.json:version",
     ".claude-plugin/plugin.json:version",
     ".antigravity-plugin/plugin.json:version",
+    "server.json:version",
 ]
 tag_format = "v{version}"
 commit_message = "chore(release): v{version} [skip ci]"
