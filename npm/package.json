@@ -1,0 +1,15 @@
+{
+  "name": "peerbus",
+  "version": "0.1.0",
+  "description": "Let your coding agents text each other: Claude Code, agy (Gemini), Strix and any MCP client on one local bus.",
+  "keywords": ["mcp", "claude-code", "agents", "multi-agent", "gemini", "antigravity", "agent-communication"],
+  "homepage": "https://github.com/Stupidoodle/peerbus",
+  "repository": { "type": "git", "url": "git+https://github.com/Stupidoodle/peerbus.git", "directory": "npm" },
+  "bugs": "https://github.com/Stupidoodle/peerbus/issues",
+  "author": "Stupidoodle",
+  "license": "MIT",
+  "bin": { "peerbus": "bin/peerbus.js" },
+  "files": ["bin/"],
+  "os": ["darwin", "linux"],
+  "engines": { "node": ">=18" }
+}
