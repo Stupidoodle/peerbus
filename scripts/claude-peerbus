@@ -1,0 +1,6 @@
+#!/bin/sh
+# Claude Code with peerbus and its live channel, without installing the plugin (one confirm per launch).
+# With the plugin and the allowlist step from `peerbus setup`: claude --channels plugin:peerbus@peerbus
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+exec claude --mcp-config "{\"mcpServers\":{\"peerbus\":{\"command\":\"$repo/scripts/peerbus\",\"args\":[\"mcp\"]}}}" \
+  --dangerously-load-development-channels server:peerbus "$@"
