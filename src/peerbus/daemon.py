@@ -6,6 +6,7 @@ import json
 import os
 import re
 import time
+import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator, Callable
 
@@ -21,6 +22,7 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from peerbus import config, detect
+from peerbus.mentions import mentions
 from peerbus.store import Row, Store
 
 ALL = "*"
@@ -176,21 +178,43 @@ async def list_peers(_: Request) -> JSONResponse:
     return JSONResponse(peers())
 
 
+def live_mentions(text: str, exclude: set[str]) -> list[str]:
+    """The @names in `text` that are live peers, minus `exclude`: a typo or a file path stays text."""
+    return [n for n in mentions(text) if n not in exclude and (row := store.get(n)) and active(row)]
+
+
+def over_limit(sender: str, to: str) -> bool:
+    window_start = time.time() - config.PAIR_WINDOW_S
+    return config.PAIR_LIMIT > 0 and store.pair_count(sender, to, window_start) >= config.PAIR_LIMIT
+
+
+def deliver(sender: str, recipients: list[str], text: str, via: str | None = None) -> list[dict[str, object]]:
+    """Store one copy per recipient and wake each; copies share a group id and name the others in cc."""
+    group = uuid.uuid4().hex if len(recipients) > 1 else None
+    store.ensure(sender)
+    store.touch(sender)
+    sent = []
+    for to in recipients:
+        others = [r for r in recipients if r != to]
+        seq = store.add(sender, to, text, group, json.dumps(others) if others else None, via)
+        notify(to)
+        sent.append({"seq": seq, "to": to, "listening": listening(to)})
+    return sent
+
+
 async def send(request: Request) -> JSONResponse:
+    """Text `to`; every live peer @-mentioned in the text gets a copy too (each counts toward the loop guard)."""
     body = await request.json()
     sender, to, text = valid_name(body.get("sender")), valid_name(body.get("to")), str(body.get("text") or "")
     if not text.strip() or len(text) > config.MAX_TEXT:
         raise Rejected(400, f"text must be 1-{config.MAX_TEXT} chars")
     if not store.has(to):
         raise Rejected(404, f"no peer named {to!r}; peers: {[p['name'] for p in peers()]}")
-    window_start = time.time() - config.PAIR_WINDOW_S
-    if config.PAIR_LIMIT > 0 and store.pair_count(sender, to, window_start) >= config.PAIR_LIMIT:
+    if over_limit(sender, to):
         raise Rejected(429, f"loop guard: {config.PAIR_LIMIT} messages between {sender} and {to} in 10 min")
-    store.ensure(sender)
-    store.touch(sender)
-    seq = store.add(sender, to, text)
-    notify(to)
-    return JSONResponse({"seq": seq, "to": to, "listening": listening(to)})
+    cc = [n for n in live_mentions(text, {sender, to}) if not over_limit(sender, n)]
+    first, *copies = deliver(sender, [to, *cc], text)
+    return JSONResponse({**first, "cc": copies})
 
 
 async def ack(request: Request) -> JSONResponse:

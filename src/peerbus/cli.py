@@ -88,14 +88,13 @@ def _send(a: argparse.Namespace) -> None:
     if not sender:
         raise client.BusError("say who you are: --as <your-name> (or set PEERBUS_NAME)")
     r = client.send(sender, a.to, " ".join(a.text))
-    state = "woken now" if r["listening"] else "queued until they listen"
-    print(f"sent #{r['seq']} to {r['to']} ({state})")
+    for s in [r, *r.get("cc", [])]:
+        print(f"sent #{s['seq']} to {s['to']} ({'woken now' if s['listening'] else 'queued until they listen'})")
 
 
 def _history(a: argparse.Namespace) -> None:
     for m in client.history(a.name, a.limit):
-        at = time.strftime("%H:%M:%S", time.localtime(m["created_at"]))
-        print(f"{at} #{m['seq']} {m['sender']} -> {m['recipient']}: {m['text']}")
+        print(envelope.line(m))
 
 
 def _listen(a: argparse.Namespace) -> None:
@@ -181,9 +180,15 @@ def _wait_watching(name: str, pid: int | None) -> list[dict[str, Any]] | str | N
 
 def _tail(_: argparse.Namespace) -> None:
     for batch in client.batches("/api/v1/tail"):
-        for m in batch:
-            at = time.strftime("%H:%M:%S", time.localtime(m["created_at"]))
-            print(f"{at} #{m['seq']} {m['sender']} -> {m['recipient']}: {m['text']}", flush=True)
+        shown: set[str] = set()
+        for m in batch:  # a message to several peers arrives as one copy each: print it once
+            if group := m.get("group_id"):
+                if group in shown:
+                    continue
+                shown.add(group)
+                print(envelope.line(m, [c["recipient"] for c in batch if c.get("group_id") == group]), flush=True)
+            else:
+                print(envelope.line(m), flush=True)
 
 
 def _version() -> str:

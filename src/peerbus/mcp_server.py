@@ -17,7 +17,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from peerbus import client, config, detect, identity
+from peerbus import client, config, detect, envelope, identity
 from peerbus.channel import Channel, ChannelMCPServer
 
 log = logging.getLogger("peerbus")
@@ -59,7 +59,10 @@ def bus_peers() -> dict[str, Any]:
 
 @server.tool(meta={"anthropic/alwaysLoad": True}, annotations=ToolAnnotations(openWorldHint=False))
 def bus_send(to: Name, text: Annotated[str, Field(min_length=1, max_length=config.MAX_TEXT)]) -> dict[str, Any]:
-    """Text peer `to`. listening=true: they were woken now; false: queued until they listen."""
+    """Text peer `to`; other live peers @-mentioned in `text` get a copy (see cc in the result).
+
+    listening=true: woken now; false: queued until they listen.
+    """
     return _bus(client.send, state["name"], to, text)
 
 
@@ -111,6 +114,10 @@ async def _consume() -> None:
                         continue
                     for m in json.loads(event.data):
                         meta = {"from": m["sender"], "seq": str(m["seq"])}
+                        if envelope.by_user(m):
+                            meta["author"] = "user"
+                        if cc := envelope.cc_of(m):
+                            meta["cc"] = ",".join(cc)
                         await channel.push(m["text"], meta, lambda seq=m["seq"]: _ack_later(seq))
         except asyncio.CancelledError:
             raise
