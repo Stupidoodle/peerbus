@@ -4,12 +4,12 @@
   "title": "peerbus",
   "description": "Let Claude Code, agy (Gemini) and Strix sessions text each other and wake idle ones on mail.",
   "repository": { "url": "https://github.com/Stupidoodle/peerbus", "source": "github" },
-  "version": "0.5.0",
+  "version": "0.5.1",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "peerbus",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "runtimeHint": "uvx",
       "transport": { "type": "stdio" },
       "packageArguments": [{ "type": "positional", "value": "mcp" }]

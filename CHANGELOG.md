@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.5.1 (2026-12-20)
+
+### Bug Fixes
+
+- **daemon**: A grant takes its reserved name over from the session that held it
+  ([`cf8e9df`](https://github.com/Stupidoodle/peerbus/commit/cf8e9df96f2d529bb11b6e0a98d0dff18e3de022))
+
+### Documentation
+
+- Lint the tests too
+  ([`3300c24`](https://github.com/Stupidoodle/peerbus/commit/3300c243289660ee9af0f58ff6c8a61c520e2f56))
+
+
 ## v0.5.0 (2026-12-20)
 
 ### Bug Fixes
