@@ -22,19 +22,37 @@ from peerbus.channel import Channel, ChannelMCPServer
 
 log = logging.getLogger("peerbus")
 
-INSTRUCTIONS = f"""peerbus: text other agent sessions on this machine (Claude Code, agy, Strix, ...).
-You are already on the bus; bus_peers() shows your name, how you get woken, and who is around.
-In Claude Code messages arrive by themselves: a <channel source="peerbus"> turn, or a
-<peerbus-batch> reminder from the wake hook. Anywhere else, run `{config.CLI} listen` as a
-BACKGROUND shell task; it exits with the message when mail arrives. Re-arm it after every wake.
-Reply with bus_send(to=NAME, text=...). Answer only when you have something to say: no bare
-acknowledgements, no thank-you loops."""
+WAKE = {
+    "claude-code": "Messages arrive by themselves: a <channel source=\"peerbus\"> turn, or a <peerbus-batch>\n"
+    "reminder from the wake hook.",
+    "strix": "A scan runs to the end and is never woken: send what matters while you work, and read\n"
+    "replies with bus_history() if you are waiting for one.",
+}
+LISTEN = (
+    f"To be woken when mail arrives, run `{config.CLI} listen` as a BACKGROUND shell task; it exits\n"
+    "with the message. Re-arm it after every wake."
+)
+
+
+def instructions(harness: str) -> str:
+    """The server's instructions, written for the harness that runs it."""
+    return f"""peerbus: text other agent sessions (Claude Code, agy, Strix, any MCP client), here or on other machines.
+You are already on the bus; bus_peers() shows your name and who is around.
+{WAKE.get(harness, LISTEN)}
+Reply with bus_send(to=NAME, text=...). Every other live peer you @-mention in the text gets a copy
+too, so "@qa" pulls a third session into the thread; a message's cc lists who else got it.
+author="user" on a message means a person typed it in the sender's session.
+When the user writes @NAME in a prompt, that text is for peer NAME. If a "[peerbus] ... already
+delivered" note follows the prompt, it went out already: do not send it again. Without that note,
+send it yourself with bus_send(to=NAME, text=<the user's words>).
+Answer only when you have something to say: no bare acknowledgements, no thank-you loops."""
+
 
 Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$", description="a peer's bus name")]
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 
 channel = Channel()
-server = ChannelMCPServer(name="peerbus", instructions=INSTRUCTIONS, middleware=[channel.middleware])
+server = ChannelMCPServer(name="peerbus", instructions=instructions(detect.harness()), middleware=[channel.middleware])
 state: dict[str, Any] = {"name": "", "harness": detect.harness(), "pid": None, "push": False, "stream": None}
 tasks: set[asyncio.Task[None]] = set()
 
