@@ -1,11 +1,15 @@
 """peerbus command line: run the daemon, join, send, listen (the wake primitive), tail, or serve MCP."""
 
 import argparse
+import getpass
+import json
 import os
+import secrets
 import queue
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 lazy import fcntl
@@ -17,14 +21,51 @@ lazy from peerbus import setup
 
 def _join(a: argparse.Namespace) -> None:
     joined = client.join(a.name, a.harness or detect.harness())
-    print(f"joined as {joined['name']}. peers: {', '.join(p['name'] for p in joined['peers'])}")
-    print(f"arm your wake listener as a BACKGROUND task: {config.CLI} listen {joined['name']}")
+    name = identity.adopt(a.name, joined["name"])
+    print(f"joined as {name}. peers: {', '.join(p['name'] for p in joined['peers'])}")
+    print(f"arm your wake listener as a BACKGROUND task: {config.CLI} listen {name}")
 
 
 def _peers(_: argparse.Namespace) -> None:
     for p in client.peers():
         seen = time.strftime("%H:%M:%S", time.localtime(p["last_seen"]))
-        print(f"{p['name']:<24} {p['harness']:<14} {p['mode'] or 'asleep':<10} seen {seen}")
+        print(f"{p['name']:<24} {p['host'] or '-':<14} {p['harness']:<14} {p['mode'] or 'asleep':<10} seen {seen}")
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Write a secret-bearing file readable by this user only, atomically."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text + "\n")
+    os.replace(tmp, path)
+
+
+def _token(a: argparse.Namespace) -> None:
+    if a.new or not config.TOKEN_FILE.exists():
+        _write_private(config.TOKEN_FILE, secrets.token_urlsafe(32))
+    print(config.TOKEN_FILE.read_text().strip())
+    print(f"on your other machines: {config.CLI} connect <this bus's URL>, then paste the token", file=sys.stderr)
+
+
+def _connect(a: argparse.Namespace) -> None:
+    if a.off:
+        config.HUB_FILE.unlink(missing_ok=True)
+        print("using this machine's own bus again")
+        return
+    if not a.url.startswith(("http://", "https://")):
+        raise client.BusError("give the hub's URL, e.g. https://hub.your-tailnet.ts.net")
+    token = os.environ.get("PEERBUS_TOKEN") or (
+        getpass.getpass("token (from `peerbus token` on the hub): ") if sys.stdin.isatty() else sys.stdin.readline()
+    )
+    _write_private(config.HUB_FILE, json.dumps({"url": a.url.rstrip("/"), "token": token.strip()}))
+    try:
+        found = client.peers()
+    except client.BusError:
+        config.HUB_FILE.unlink(missing_ok=True)
+        raise
+    print(f"connected to {config.url()} ({len(found)} peers). Sessions started from now on use it.")
 
 
 def _rename(a: argparse.Namespace) -> None:
@@ -80,7 +121,15 @@ def _hook_listen() -> None:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return
-    client.join(name, detect.harness(), pid)
+    try:
+        name = identity.adopt(name, client.join(name, detect.harness(), pid)["name"])
+        _hook_wait(name, pid)
+    except client.BusError as exc:  # hub unreachable or token wrong: no error on every turn, a log line instead
+        with (config.STATE / "hook.log").open("a") as log:
+            log.write(f"{time.strftime('%F %T')} {name}: {exc}\n")
+
+
+def _hook_wait(name: str, pid: int | None) -> None:
     while True:
         got = _wait_watching(name, pid)
         if got is None:
@@ -171,6 +220,13 @@ def main() -> None:
     li.add_argument("--hook", action="store_true", help="run as a Claude Code asyncRewake hook (stderr, exit 2)")
     li.set_defaults(fn=_listen)
     sub.add_parser("tail", help="watch all bus traffic live").set_defaults(fn=_tail)
+    tk = sub.add_parser("token", help="on the hub: print the token other machines need (created on first use)")
+    tk.add_argument("--new", action="store_true", help="replace it; every other machine must connect again")
+    tk.set_defaults(fn=_token)
+    cn = sub.add_parser("connect", help="use the bus on another machine (Tailscale, WireGuard, LAN)")
+    cn.add_argument("url", nargs="?", default="", help="the hub, e.g. https://hub.your-tailnet.ts.net")
+    cn.add_argument("--off", action="store_true", help="go back to this machine's own bus")
+    cn.set_defaults(fn=_connect)
     st = sub.add_parser("setup", help="wire peerbus into Claude Code, agy and Strix (asks before each change)")
     st.add_argument("--yes", action="store_true", help="accept every step; the optional root step stays off")
     st.add_argument("--allowlist", action="store_true", help="with --yes: also run the root channel-allowlist step")
