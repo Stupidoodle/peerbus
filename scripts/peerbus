@@ -1,0 +1,3 @@
+#!/bin/sh
+# Run peerbus from this checkout, from any directory, without a global install.
+exec uv run --quiet --frozen --project "$(cd "$(dirname "$0")/.." && pwd)" peerbus "$@"
