@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS peers (
     harness   TEXT NOT NULL,
     joined_at REAL NOT NULL,
     last_seen REAL NOT NULL,
-    pid       INTEGER
+    pid       INTEGER,
+    host      TEXT
 );
 CREATE TABLE IF NOT EXISTS messages (
     seq          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -35,32 +36,39 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
+        if "host" not in {r["name"] for r in self._db.execute("PRAGMA table_info(peers)")}:  # bus.db from 0.1
+            self._db.execute("ALTER TABLE peers ADD COLUMN host TEXT")
         os.chmod(path, 0o600)
 
     def _rows(self, sql: str, *args: object) -> list[Row]:
         return [dict(r) for r in self._db.execute(sql, args)]
 
-    def join(self, name: str, harness: str, pid: int | None = None) -> None:
+    def join(self, name: str, harness: str, pid: int | None = None, host: str | None = None) -> None:
         now = time.time()
         self._db.execute(
-            "INSERT INTO peers VALUES (?, ?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET harness = excluded.harness, "
-            "last_seen = excluded.last_seen, pid = coalesce(excluded.pid, peers.pid)",
-            (name, harness, now, now, pid),
+            "INSERT INTO peers VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET harness = excluded.harness, "
+            "last_seen = excluded.last_seen, pid = CASE WHEN excluded.host IS NOT NULL AND excluded.host IS NOT peers.host "
+            "THEN excluded.pid ELSE coalesce(excluded.pid, peers.pid) END, "
+            "host = coalesce(excluded.host, peers.host)",
+            (name, harness, now, now, pid, host),
         )
 
     def ensure(self, name: str) -> None:
         now = time.time()
-        self._db.execute("INSERT OR IGNORE INTO peers VALUES (?, 'unknown', ?, ?, NULL)", (name, now, now))
+        self._db.execute("INSERT OR IGNORE INTO peers VALUES (?, 'unknown', ?, ?, NULL, NULL)", (name, now, now))
+
+    def get(self, name: str) -> Row | None:
+        rows = self._rows("SELECT name, harness, last_seen, pid, host FROM peers WHERE name = ?", name)
+        return rows[0] if rows else None
 
     def leave(self, name: str) -> None:
         self._db.execute("DELETE FROM peers WHERE name = ?", (name,))
 
-    def rename(self, old: str, new: str, harness: str, pid: int | None = None) -> None:
+    def rename(self, old: str, new: str, harness: str, pid: int | None = None, host: str | None = None) -> None:
         """Move a peer to a new name; its unread mail moves with it."""
-        if pid is None:
-            row = self._db.execute("SELECT pid FROM peers WHERE name = ?", (old,)).fetchone()
-            pid = row["pid"] if row else None
-        self.join(new, harness, pid)
+        if pid is None and (row := self.get(old)):
+            pid = row["pid"]
+        self.join(new, harness, pid, host)
         if old != new:
             self._db.execute(
                 "UPDATE messages SET recipient = ? WHERE recipient = ? AND delivered_at IS NULL", (new, old)
@@ -74,7 +82,7 @@ class Store:
         return self._db.execute("SELECT 1 FROM peers WHERE name = ?", (name,)).fetchone() is not None
 
     def peers(self) -> list[Row]:
-        return self._rows("SELECT name, harness, last_seen, pid FROM peers ORDER BY last_seen DESC")
+        return self._rows("SELECT name, harness, last_seen, pid, host FROM peers ORDER BY last_seen DESC")
 
     def add(self, sender: str, recipient: str, text: str) -> int:
         cur = self._db.execute(
