@@ -139,7 +139,7 @@ async def _consume() -> None:
                         await channel.push(m["text"], meta, lambda seq=m["seq"]: _ack_later(seq))
         except asyncio.CancelledError:
             raise
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  reconnect whatever ended it
             # A rename closes the stream on purpose; a daemon restart drops it; a bad token is refused.
             log.debug("stream ended: %r", exc)
         finally:

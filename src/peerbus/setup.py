@@ -59,7 +59,7 @@ class Setup:
         print("  $ " + " ".join(cmd))
         if self.dry_run:
             return True
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        r = subprocess.run(cmd, capture_output=True, text=True, check=False)
         out = (r.stdout + r.stderr).strip()
         if r.returncode == 0 or (ok_if and ok_if in out.lower()):
             return True
@@ -127,9 +127,9 @@ class Setup:
         print(f"  sudo write {target}:\n" + json.dumps(policy, indent=2))
         if self.dry_run:
             return
-        made = subprocess.run(["sudo", "mkdir", "-p", str(target.parent)]).returncode == 0
+        made = subprocess.run(["sudo", "mkdir", "-p", str(target.parent)], check=False).returncode == 0
         wrote = made and subprocess.run(
-            ["sudo", "tee", str(target)], input=json.dumps(policy, indent=2) + "\n", text=True, stdout=subprocess.DEVNULL
+            ["sudo", "tee", str(target)], check=False, input=json.dumps(policy, indent=2) + "\n", text=True, stdout=subprocess.DEVNULL
         ).returncode == 0
         if wrote:
             print("  done. Launch with: claude --channels plugin:peerbus@peerbus")

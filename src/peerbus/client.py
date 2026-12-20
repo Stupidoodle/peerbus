@@ -4,8 +4,8 @@ import contextlib
 import json
 import subprocess
 import sys
-import time
 import threading
+import time
 from collections.abc import Callable, Iterator
 from typing import Any
 

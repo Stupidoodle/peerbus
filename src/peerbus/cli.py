@@ -5,19 +5,25 @@ import contextlib
 import getpass
 import json
 import os
-import secrets
 import queue
+import secrets
 import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
-
 lazy import fcntl
-lazy from peerbus import client, config, detect, envelope, identity
-lazy from peerbus import daemon
-lazy from peerbus import mcp_server
-lazy from peerbus import setup
+
+lazy from peerbus import (
+    client,
+    config,
+    daemon,
+    detect,
+    envelope,
+    identity,
+    mcp_server,
+    setup,
+)
 
 
 def _join(a: argparse.Namespace) -> None:
@@ -154,7 +160,7 @@ def _wait_watching(name: str, pid: int | None) -> list[dict[str, Any]] | str | N
     def wait() -> None:
         try:
             box.put(client.wait(name, "hook", stop, conns.append))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  any failure goes back to the waiting thread
             box.put(exc)
 
     def drop_stream() -> None:  # no orphan stream left listening under the old name
@@ -190,7 +196,7 @@ def _prompt_hook() -> None:
             return
         name = identity.claim()
         sent = client.prompt(name, text)
-    except Exception as exc:  # a hook must never stand between the user and their agent
+    except Exception as exc:  # noqa: BLE001  a hook must never stand between the user and their agent
         with contextlib.suppress(OSError), (config.STATE / "hook.log").open("a") as log:
             log.write(f"{time.strftime('%F %T')} prompt hook: {exc!r}\n")
         return

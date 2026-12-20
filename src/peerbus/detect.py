@@ -28,7 +28,7 @@ def ancestors(depth: int = 8) -> Iterator[tuple[int, str]]:
         if pid <= 1:
             return
         try:
-            out = subprocess.run(["ps", "-o", "ppid=,command=", "-p", str(pid)], capture_output=True, text=True).stdout
+            out = subprocess.run(["ps", "-o", "ppid=,command=", "-p", str(pid)], capture_output=True, text=True, check=False).stdout
         except OSError:  # no ps: treat as no harness
             return
         if not out.strip():
@@ -61,7 +61,7 @@ def default_name() -> str:
         return slug(name)
     if pane := os.environ.get("TMUX_PANE"):
         fmt = "#W\t#{window_panes}\t#P"
-        r = subprocess.run(["tmux", "display-message", "-p", "-t", pane, fmt], capture_output=True, text=True)
+        r = subprocess.run(["tmux", "display-message", "-p", "-t", pane, fmt], capture_output=True, text=True, check=False)
         if r.returncode == 0 and r.stdout.count("\t") == 2:
             window, panes, index = r.stdout.strip("\n").split("\t")
             return slug(window if panes == "1" else f"{window}-{index}")

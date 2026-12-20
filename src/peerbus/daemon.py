@@ -10,12 +10,11 @@ import time
 import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator, Callable
+from urllib.parse import urlsplit
 
 import uvicorn
 from sse_starlette import EventSourceResponse
 from starlette.applications import Starlette
-from urllib.parse import urlsplit
-
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
