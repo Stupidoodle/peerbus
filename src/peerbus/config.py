@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -18,7 +19,7 @@ STATE = Path(
 DB_PATH = Path(os.environ.get("PEERBUS_DB", STATE / "bus.db"))
 TOKEN_FILE = STATE / "token"  # on the hub: the token every client must send (`peerbus token`)
 HUB_FILE = STATE / "hub.json"  # on other machines: which hub to use and its token (`peerbus connect`)
-HOSTNAME = os.environ.get("PEERBUS_HOSTNAME") or socket.gethostname().split(".")[0]  # two Macs named alike: set it
+HOST_FILE = STATE / "host"  # this machine's name on the bus, fixed at first use
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 LOCAL_URL = f"http://{HOST}:{PORT}"
 CHECKOUT = Path(__file__).resolve().parents[2]  # the repo root when running from a clone or the Claude plugin
@@ -40,6 +41,25 @@ def _hub() -> dict[str, str]:
         return dict(json.loads(_read(HUB_FILE) or "{}"))
     except ValueError:
         return {}
+
+
+def _machine_name() -> str:
+    """Fixed once per machine: macOS renames itself per network, and a session whose host changed would
+    collide with its own name. PEERBUS_HOSTNAME overrides (two Macs both called MacBook-Pro)."""
+    if name := os.environ.get("PEERBUS_HOSTNAME") or _read(HOST_FILE):
+        return name
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", socket.gethostname().split(".")[0]).strip("-.")[:63] or "host"
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        tmp = HOST_FILE.with_suffix(f".{os.getpid()}")
+        tmp.write_text(name + "\n")
+        os.replace(tmp, HOST_FILE)
+    except OSError:
+        pass
+    return name
+
+
+HOSTNAME = _machine_name()
 
 
 # Read on every call, not at import: `peerbus token` and `peerbus connect` reach running sessions and the daemon.
