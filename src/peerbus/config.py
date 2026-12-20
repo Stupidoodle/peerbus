@@ -19,6 +19,7 @@ STATE = Path(
 DB_PATH = Path(os.environ.get("PEERBUS_DB", STATE / "bus.db"))
 TOKEN_FILE = STATE / "token"  # on the hub: the token every client must send (`peerbus token`)
 HUB_FILE = STATE / "hub.json"  # on other machines: which hub to use and its token (`peerbus connect`)
+SERVED_FILE = STATE / "served.json"  # on a hub serving beyond localhost: where its daemon listens
 HOST_FILE = STATE / "host"  # this machine's name on the bus, fixed at first use
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 LOCAL_URL = f"http://{HOST}:{PORT}"
@@ -62,9 +63,17 @@ def _machine_name() -> str:
 HOSTNAME = _machine_name()
 
 
+def served_url() -> str:
+    """Where this machine's own daemon listens when `peerbus serve` runs with a PEERBUS_HOST beyond localhost."""
+    try:
+        return str(json.loads(_read(SERVED_FILE) or "{}").get("url", ""))
+    except ValueError:
+        return ""
+
+
 # Read on every call, not at import: `peerbus token` and `peerbus connect` reach running sessions and the daemon.
 def url() -> str:
-    return os.environ.get("PEERBUS_URL") or _hub().get("url") or LOCAL_URL
+    return os.environ.get("PEERBUS_URL") or _hub().get("url") or served_url() or LOCAL_URL
 
 
 def remote() -> bool:
@@ -84,7 +93,7 @@ def client_token() -> str:
         return env
     if url() == (hub := _hub()).get("url"):
         return hub.get("token", "")
-    return "" if remote() else _read(TOKEN_FILE)
+    return _read(TOKEN_FILE) if url() == served_url() or not remote() else ""
 
 
 def _source() -> str:

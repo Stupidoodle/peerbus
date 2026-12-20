@@ -291,5 +291,11 @@ def serve() -> None:
     global store
     if config.HOST not in config.LOOPBACK and not config.serve_token():
         raise SystemExit(f"peerbus: refusing to listen on {config.HOST} without a token; run `peerbus token` first")
+    if config.HOST in config.LOOPBACK:
+        config.SERVED_FILE.unlink(missing_ok=True)
+    else:  # sessions on this machine look for the bus here instead of starting a second one on localhost
+        host = f"[{config.HOST}]" if ":" in config.HOST else config.HOST
+        config.STATE.mkdir(parents=True, exist_ok=True)
+        config.SERVED_FILE.write_text(json.dumps({"url": f"http://{host}:{config.PORT}"}) + "\n")
     store = Store(config.DB_PATH)
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="info")
