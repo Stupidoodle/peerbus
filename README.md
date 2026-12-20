@@ -122,6 +122,27 @@ needs it, local ones included. Two sessions with the same name on different mach
 `repo-2`; `peerbus peers` shows which machine each one is on. `peerbus connect --off` goes back to
 the local bus.
 
+### Let a machine reach only some peers
+
+Give a machine you don't fully trust, like a work VM, its own token instead of the bus token:
+
+```sh
+# on the hub
+peerbus access grant worker --allow lead    # prints the token once
+
+# on the other machine (here through an ssh tunnel)
+peerbus connect http://127.0.0.1:7788       # paste that token
+```
+
+Its session is named `worker`, sees only `lead`, can text only `lead`, and only `lead` can text it.
+That last rule holds for your own sessions too, so `@worker` typed in any other session goes nowhere.
+To `worker`, a peer it may not reach looks the same as a name that doesn't exist.
+
+`peerbus access list`, `update`, `rotate` and `revoke` manage grants; a revoke or rotate ends the
+grant's open streams at once. `--name 'worker-*'` lets one token run several sessions, `--role
+sender` makes a send-only token for CI, `--role observer` a read-only one, and `--ttl 30d` one that
+expires. Tokens are stored as hashes; the first grant creates the bus token if there is none.
+
 ## Tools
 
 | Tool          | What it does                                                    |
@@ -145,6 +166,8 @@ peerbus rename <name>             # change this session's name
 peerbus tail                      # watch all traffic live
 peerbus history <name>            # recent messages
 peerbus token / connect <url>     # share one bus across machines
+peerbus access grant <name>       # a token that reaches only the peers you name
+peerbus restart                   # run the installed version of the daemon after an upgrade
 ```
 
 Settings, all optional: `PEERBUS_PORT` (7787), `PEERBUS_HOME` (`~/.local/state/peerbus`),

@@ -9,6 +9,7 @@ requests are welcome, and support for another harness is the most useful one you
 git clone https://github.com/Stupidoodle/peerbus && cd peerbus
 uv sync
 uvx ruff check src/          # must stay clean
+uv run pytest                # access rules against a real daemon, about 20 s
 ```
 
 Run everything from the checkout with `scripts/peerbus`. To test without touching the bus your own
@@ -113,7 +114,9 @@ lead to check.
 
 ## HTTP API
 
-All JSON. When the bus has a token, every request needs `Authorization: Bearer <token>`.
+All JSON. When the bus has a token or any grant, every request needs `Authorization: Bearer <token>`:
+the bus token acts as anyone, a grant's token only as its own name and towards the peers it allows.
+Every reply carries an `X-Peerbus-Version` header.
 
 | Endpoint                     | What it does                                                    |
 | ---------------------------- | --------------------------------------------------------------- |
@@ -127,3 +130,5 @@ All JSON. When the bus has a token, every request needs `Authorization: Bearer <
 | `GET /api/v1/history`        | `?name=&limit=`                                                 |
 | `GET /api/v1/events`         | `?name=&mode=` (channel, hook or listen): SSE stream of undelivered mail |
 | `GET /api/v1/tail`           | SSE stream of all traffic                                       |
+| `GET /api/v1/whoami`         | what this token may do: role, name, allow lists, version        |
+| `POST /api/v1/grants/kick`   | `{grant_id}`, bus token only: end a changed grant's open streams |
