@@ -99,8 +99,9 @@ peerbus token                    # prints the token, created on first use
 peerbus connect https://hub.your-tailnet.ts.net    # asks for the token, checks it, saves it
 ```
 
-With WireGuard or a LAN, run the hub with `PEERBUS_HOST=<its wg or LAN address>` and connect to
-`http://<that address>:7787`. peerbus refuses to listen beyond localhost without a token, and once
+With WireGuard or a LAN, run the hub with `PEERBUS_HOST=<its wg or LAN address> peerbus serve` and
+connect to `http://<that address>:7787`. Other machines cannot start the hub's daemon, so keep
+`peerbus serve` running there (a service, or tmux). peerbus refuses to listen beyond localhost without a token, and once
 a token exists every request needs it, local ones included. Two sessions with the same name on
 different machines get `repo` and `repo-2`; `peerbus peers` shows which machine each one is on.
 `peerbus connect --off` goes back to the local bus.
