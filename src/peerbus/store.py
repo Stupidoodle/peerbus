@@ -1,5 +1,6 @@
-"""SQLite persistence for peers and messages."""
+"""SQLite persistence for peers, messages and access grants."""
 
+import json
 import os
 import sqlite3
 import time
@@ -27,7 +28,22 @@ CREATE TABLE IF NOT EXISTS messages (
     via          TEXT
 );
 CREATE INDEX IF NOT EXISTS messages_pending ON messages (recipient, delivered_at, seq);
+CREATE TABLE IF NOT EXISTS grants (
+    grant_id     TEXT PRIMARY KEY,
+    label        TEXT NOT NULL UNIQUE,
+    token_sha256 TEXT NOT NULL UNIQUE,
+    role         TEXT NOT NULL,
+    name_pattern TEXT NOT NULL,
+    allow_to     TEXT NOT NULL,
+    allow_from   TEXT NOT NULL,
+    can_rename   INTEGER NOT NULL DEFAULT 0,
+    created_at   REAL NOT NULL,
+    expires_at   REAL,
+    revoked_at   REAL,
+    last_used_at REAL
+);
 """
+GRANT_JSON = ("allow_to", "allow_from")
 
 type Row = dict[str, Any]
 
@@ -133,6 +149,45 @@ class Store:
             limit,
         )
         return rows[::-1]
+
+    def peers_on(self, host: str) -> list[str]:
+        return [r["name"] for r in self._rows("SELECT name FROM peers WHERE host = ?", host)]
+
+    # Grants: only a token's sha256 is stored; the token itself is printed once and never kept.
+    @staticmethod
+    def _grant(row: Row) -> Row:
+        return {**row, **{k: json.loads(row[k]) for k in GRANT_JSON}}
+
+    def add_grant(self, grant: Row) -> None:
+        row = {**grant, **{k: json.dumps(list(grant[k])) for k in GRANT_JSON}, "created_at": time.time()}
+        cols = ", ".join(row)
+        self._db.execute(f"INSERT INTO grants ({cols}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
+
+    def update_grant(self, label: str, **fields: object) -> None:
+        row = {k: json.dumps(list(v)) if k in GRANT_JSON else v for k, v in fields.items()}  # type: ignore[arg-type]
+        sets = ", ".join(f"{k} = ?" for k in row)
+        self._db.execute(f"UPDATE grants SET {sets} WHERE label = ?", (*row.values(), label))
+
+    def grant(self, *, label: str | None = None, grant_id: str | None = None, token_sha256: str | None = None) -> Row | None:
+        key, value = next((k, v) for k, v in (("label", label), ("grant_id", grant_id), ("token_sha256", token_sha256)) if v)
+        rows = self._rows(f"SELECT * FROM grants WHERE {key} = ?", value)
+        return self._grant(rows[0]) if rows else None
+
+    def grants(self) -> list[Row]:
+        return [self._grant(r) for r in self._rows("SELECT * FROM grants ORDER BY created_at")]
+
+    def live_grants(self, now: float) -> list[Row]:
+        return [
+            self._grant(r)
+            for r in self._rows(
+                "SELECT * FROM grants WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", now
+            )
+        ]
+
+    def used_grant(self, grant_id: str, now: float) -> None:
+        self._db.execute(
+            "UPDATE grants SET last_used_at = ? WHERE grant_id = ? AND coalesce(last_used_at, 0) < ?", (now, grant_id, now - 60)
+        )
 
     def pair_count(self, a: str, b: str, since: float) -> int:
         return int(
