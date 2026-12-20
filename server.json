@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.stupidoodle/peerbus",
+  "name": "io.github.Stupidoodle/peerbus",
   "title": "peerbus",
   "description": "Let Claude Code, agy (Gemini) and Strix sessions text each other and wake idle ones on mail.",
   "repository": { "url": "https://github.com/Stupidoodle/peerbus", "source": "github" },

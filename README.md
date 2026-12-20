@@ -146,4 +146,4 @@ yet.
 
 MIT
 
-<!-- mcp-name: io.github.stupidoodle/peerbus -->
+<!-- mcp-name: io.github.Stupidoodle/peerbus -->
