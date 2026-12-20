@@ -3,14 +3,17 @@
 Steps, each shown first and only run on a yes (--yes accepts them; --dry-run only prints):
   1. Claude Code: add the peerbus plugin marketplace and install the plugin. It brings the MCP
      tools and the asyncRewake hook, so idle sessions wake on mail with no flag and no dialog.
-  2. agy: register the MCP server (`agy mcp add`, which adds or updates).
-  3. Strix: add the server to ~/.strix/mcp-servers.json (backed up first).
-  4. Optional, root: allowlist the peerbus channel in Claude Code's managed settings, for instant
+  2. Claude Code: allow the peerbus tools in the user settings, so a woken session can answer
+     without stopping at a permission question (settings.json backed up first).
+  3. agy: register the MCP server (`agy mcp add`, which adds or updates).
+  4. Strix: add the server to ~/.strix/mcp-servers.json (backed up first).
+  5. Optional, root: allowlist the peerbus channel in Claude Code's managed settings, for instant
      push with `claude --channels plugin:peerbus@peerbus`. Default no; --yes skips it unless
      --allowlist is given too.
 """
 
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -26,6 +29,7 @@ PLUGIN = "peerbus@peerbus"
 ENTRY = {"marketplace": "peerbus", "plugin": "peerbus"}
 # allowedChannelPlugins replaces Anthropic's default list, so these are listed again to keep working.
 OFFICIAL_CHANNELS = ["discord", "fakechat", "imessage", "slack", "telegram"]
+TOOLS_RULE = "mcp__plugin_peerbus_peerbus"  # every tool of the plugin's MCP server, per Claude Code's rule syntax
 MANAGED = Path("/Library/Application Support/ClaudeCode" if platform.system() == "Darwin" else "/etc/claude-code")
 
 
@@ -74,6 +78,30 @@ class Setup:
         self.run("claude", "plugin", "marketplace", "add", source, ok_if="already")
         self.run("claude", "plugin", "install", PLUGIN, "--scope", "user", ok_if="already")
 
+    def allow_tools(self) -> None:
+        path = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+        try:
+            settings = json.loads(path.read_text()) if path.exists() else {}
+        except ValueError:
+            print(f"  {path} is not plain JSON; add {TOOLS_RULE!r} to permissions.allow by hand")
+            return
+        allow = settings.setdefault("permissions", {}).setdefault("allow", [])
+        if TOOLS_RULE in allow:
+            print(f"  already allowed in {path}")
+            return
+        allow.append(TOOLS_RULE)
+        self.write_json(path, settings)
+
+    def write_json(self, path: Path, data: object) -> None:
+        """Write a config file, keeping a timestamped copy of the old one next to it."""
+        print(f"  write {path}" + (" (backup next to it)" if path.exists() else ""))
+        if self.dry_run:
+            return
+        if path.exists():
+            shutil.copy2(path, path.with_name(f"{path.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2) + "\n")
+
     def agy(self) -> None:
         self.run("agy", "mcp", "add", "peerbus", "--", *config.launcher(), "mcp")
 
@@ -89,13 +117,7 @@ class Setup:
             "args": [*args, "mcp", "--name", "strix"],
             "notes": "peerbus: text other agent sessions (Claude Code, agy). bus_peers, then bus_send(to, text).",
         })
-        print(f"  write {path}" + (" (backup next to it)" if path.exists() else ""))
-        if self.dry_run:
-            return
-        if path.exists():
-            shutil.copy2(path, path.with_suffix(f".json.bak-{time.strftime('%Y%m%d-%H%M%S')}"))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(servers, indent=2) + "\n")
+        self.write_json(path, servers)
 
     def channel_allowlist(self) -> None:
         target = MANAGED / "managed-settings.d" / "peerbus.json"
@@ -143,6 +165,9 @@ def run(yes: bool, dry_run: bool, allowlist: bool = False) -> None:
     if shutil.which("claude"):
         s.step("Claude Code", "Install the peerbus plugin (user scope): bus tools, plus a hook that wakes idle "
                "sessions when mail arrives. No launch flag, no dialog.", s.claude_code)
+        s.step("Claude Code: let peerbus tools run", f"Add {TOOLS_RULE} to permissions.allow in your user "
+               "settings, so a woken session can\nanswer on the bus without stopping at a permission question. "
+               "It covers only peerbus's own tools.", s.allow_tools)
     if shutil.which("agy"):
         s.step("agy (Antigravity)", "Register the peerbus MCP server. agy wakes through `peerbus listen` "
                "background tasks; the server's instructions tell it how.", s.agy)
