@@ -103,6 +103,9 @@ async def _consume() -> None:
                 c.stream("GET", "/api/v1/events", params={"name": state["name"], "mode": "channel"}) as r,
             ):
                 state["stream"] = r
+                if r.is_error:
+                    await r.aread()
+                    raise client.BusError(f"HTTP {r.status_code}")
                 async for event in httpx.EventSource(r):
                     if event.event != "messages":
                         continue
@@ -111,11 +114,12 @@ async def _consume() -> None:
                         await channel.push(m["text"], meta, lambda seq=m["seq"]: _ack_later(seq))
         except asyncio.CancelledError:
             raise
-        except Exception:
-            # A rename closes the stream on purpose; a daemon restart drops it. Either way: reconnect.
-            await asyncio.sleep(1)
+        except Exception as exc:
+            # A rename closes the stream on purpose; a daemon restart drops it; a bad token is refused.
+            log.debug("stream ended: %r", exc)
         finally:
             state["stream"] = None
+        await asyncio.sleep(2)  # never a tight loop, whatever ended the stream
 
 
 async def _background() -> None:
