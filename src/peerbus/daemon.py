@@ -1,6 +1,7 @@
 """Bus daemon: JSON API, one SSE wake stream per listening peer, and a tail stream of all traffic."""
 
 import asyncio
+import hashlib
 import hmac
 import json
 import os
@@ -35,6 +36,8 @@ store: Store  # opened by serve(), so importing this module touches no files
 waiters: defaultdict[str, set[asyncio.Event]] = defaultdict(set)
 modes: dict[asyncio.Event, str] = {}  # how each stream wakes its agent: channel, hook or listen
 MODES = ("channel", "hook", "listen")
+PROMPT_REPEAT_S = 5  # a harness that fires its prompt hook twice for one prompt still sends once
+recent_prompts: dict[tuple[str, str], tuple[float, list[dict[str, object]]]] = {}
 
 
 class Rejected(Exception):
@@ -217,6 +220,27 @@ async def send(request: Request) -> JSONResponse:
     return JSONResponse({**first, "cc": copies})
 
 
+async def prompt(request: Request) -> JSONResponse:
+    """A person typed `text` in `sender`'s session: send it to every live peer it @-mentions.
+
+    For prompt hooks in any harness. Nothing mentioned, nothing sent: the hook then stays silent.
+    """
+    body = await request.json()
+    sender, text = valid_name(body.get("sender")), str(body.get("text") or "")
+    if not text.strip() or len(text) > config.MAX_TEXT:
+        return JSONResponse({"sent": []})
+    now, key = time.time(), (sender, hashlib.sha256(text.encode()).hexdigest())
+    for k, (at, _) in list(recent_prompts.items()):
+        if at < now - PROMPT_REPEAT_S:
+            del recent_prompts[k]
+    if key in recent_prompts:
+        return JSONResponse({"sent": recent_prompts[key][1]})
+    recipients = [n for n in live_mentions(text, {sender}) if not over_limit(sender, n)]
+    sent = deliver(sender, recipients, text, via="user") if recipients else []
+    recent_prompts[key] = (now, sent)
+    return JSONResponse({"sent": sent})
+
+
 async def ack(request: Request) -> JSONResponse:
     body = await request.json()
     name = valid_name(body.get("name"))
@@ -301,6 +325,7 @@ app = Starlette(
         Route("/api/v1/rename", rename, methods=["POST"]),
         Route("/api/v1/peers", list_peers),
         Route("/api/v1/send", send, methods=["POST"]),
+        Route("/api/v1/prompt", prompt, methods=["POST"]),
         Route("/api/v1/ack", ack, methods=["POST"]),
         Route("/api/v1/history", history),
         Route("/api/v1/events", events),

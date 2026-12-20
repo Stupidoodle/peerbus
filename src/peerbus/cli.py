@@ -178,6 +178,33 @@ def _wait_watching(name: str, pid: int | None) -> list[dict[str, Any]] | str | N
         return got
 
 
+def _prompt_hook() -> None:
+    """Prompt hook (Claude Code UserPromptSubmit): send what the user typed to every live peer it
+    @-mentions, then tell the session's agent it went out, so the agent knows and does not resend.
+
+    It fails open: no @, no bus, an old daemon or any error, and the prompt goes on untouched.
+    """
+    try:
+        text = str(json.loads(sys.stdin.read() or "{}").get("prompt") or "")
+        if "@" not in text:
+            return
+        name = identity.claim()
+        sent = client.prompt(name, text)
+    except Exception as exc:  # a hook must never stand between the user and their agent
+        with contextlib.suppress(OSError), (config.STATE / "hook.log").open("a") as log:
+            log.write(f"{time.strftime('%F %T')} prompt hook: {exc!r}\n")
+        return
+    if not sent:
+        return
+    done = ", ".join(f"{s['to']} (#{s['seq']}, {'woken now' if s['listening'] else 'queued'})" for s in sent)
+    note = (
+        f"[peerbus] The user's message above was already delivered to {done}. Do not send it again with "
+        "bus_send; any reply arrives by itself. Carry on with the rest of the prompt, if there is any."
+    )
+    out = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": note}}
+    print(json.dumps({**out, "systemMessage": f"peerbus: sent to {done}"}))
+
+
 def _tail(_: argparse.Namespace) -> None:
     for batch in client.batches("/api/v1/tail"):
         shown: set[str] = set()
@@ -230,6 +257,9 @@ def main() -> None:
     li.add_argument("--hook", action="store_true", help="run as a Claude Code asyncRewake hook (stderr, exit 2)")
     li.set_defaults(fn=_listen)
     sub.add_parser("tail", help="watch all bus traffic live").set_defaults(fn=_tail)
+    pr = sub.add_parser("prompt", help="prompt hook: send a typed @name message to that peer")
+    pr.add_argument("--hook", action="store_true", required=True, help="read the hook's JSON on stdin")
+    pr.set_defaults(fn=lambda _: _prompt_hook())
     tk = sub.add_parser("token", help="on the hub: print the token other machines need (created on first use)")
     tk.add_argument("--new", action="store_true", help="replace it; every other machine must connect again")
     tk.set_defaults(fn=_token)

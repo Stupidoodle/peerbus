@@ -102,6 +102,17 @@ def send(sender: str, to: str, text: str) -> dict[str, Any]:
     return _call("POST", "/api/v1/send", json={"sender": sender, "to": to, "text": text})
 
 
+def prompt(sender: str, text: str, timeout: float = 3) -> list[dict[str, Any]]:
+    """Send what a person typed to every live peer it @-mentions; [] when it mentions none.
+
+    For prompt hooks, which must never hold up a prompt: a short timeout, no daemon start.
+    """
+    with httpx.Client(**connection(), timeout=timeout) as c:
+        r = c.post("/api/v1/prompt", json={"sender": sender, "text": text})
+    r.raise_for_status()
+    return list(r.json().get("sent", []))
+
+
 def history(name: str, limit: int = 20) -> list[dict[str, Any]]:
     return _call("GET", "/api/v1/history", params={"name": name, "limit": limit})
 
