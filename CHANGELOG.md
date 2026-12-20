@@ -2,6 +2,79 @@
 
 <!-- version list -->
 
+## v0.2.0 (2026-12-20)
+
+### Bug Fixes
+
+- **cli**: Connect refuses while PEERBUS_URL or PEERBUS_TOKEN would override it
+  ([`a4be0e3`](https://github.com/Stupidoodle/peerbus/commit/a4be0e3c9765559838197266a19460f7b8ef9b53))
+
+- **cli**: Peers works against a 0.1 daemon that reports no host
+  ([`437e572`](https://github.com/Stupidoodle/peerbus/commit/437e572bafc7ede376f450a26a3182d43a37a734))
+
+- **client**: A timeout means the bus is unreachable, and streams wait it out
+  ([`37beaf9`](https://github.com/Stupidoodle/peerbus/commit/37beaf922673e5e4a32caefaaae17ac045e9cd5e))
+
+- **config**: Fix the machine name at first use
+  ([`a8a3030`](https://github.com/Stupidoodle/peerbus/commit/a8a30308ef7ee795952c2023e4541799e1491de8))
+
+- **config**: Send this machine's token only to its own bus, and treat tunnels as remote
+  ([`765737b`](https://github.com/Stupidoodle/peerbus/commit/765737b24dedb732b8446106955f3560bc6da2f6))
+
+- **daemon**: A live session's name and mail stay its own
+  ([`8e04b95`](https://github.com/Stupidoodle/peerbus/commit/8e04b95e9cc5f324b5ab60acd93c6ce9c1c6e929))
+
+- **daemon**: Count a remote peer's last contact from its last stream, ack or send
+  ([`edb9f44`](https://github.com/Stupidoodle/peerbus/commit/edb9f442e2aa98dd89838605792ff07b4e013e2e))
+
+- **daemon**: Sessions on a WireGuard or LAN hub find its daemon
+  ([`d010666`](https://github.com/Stupidoodle/peerbus/commit/d0106661ee4dece99e0d552b2db4e962d913ff39))
+
+- **mcp**: Back off when the channel stream fails instead of spinning
+  ([`8c066bd`](https://github.com/Stupidoodle/peerbus/commit/8c066bd9cd8f59b0368c2dda27f865e87c16f614))
+
+### Continuous Integration
+
+- Publish an existing tag to PyPI and npm on manual dispatch
+  ([`1c76721`](https://github.com/Stupidoodle/peerbus/commit/1c7672168bb7b073f14a62a88d22a36f0e72a864))
+
+- **release**: List every change in first-release notes, bot as release author
+  ([`4ad2c70`](https://github.com/Stupidoodle/peerbus/commit/4ad2c700a0152c75206e533c4ef7c09cfc92e800))
+
+### Documentation
+
+- **changelog**: Regenerate v0.1.0 with the full change list
+  ([`9c2da98`](https://github.com/Stupidoodle/peerbus/commit/9c2da9887f6310c173de86a0ad1bb158efa4bea1))
+
+- **readme**: Keep the hub's daemon running
+  ([`9f69eff`](https://github.com/Stupidoodle/peerbus/commit/9f69efff12f9ae7c53e91437913adfcc884bb72f))
+
+- **readme**: Sharing one bus across machines
+  ([`4898f94`](https://github.com/Stupidoodle/peerbus/commit/4898f94c2b87104650d9d48d916234f0a0c5d7e2))
+
+- **readme**: Tested on Debian 13 and across machines
+  ([`e7af45d`](https://github.com/Stupidoodle/peerbus/commit/e7af45d8060508533566b2dc26d7c2adac9d0379))
+
+### Features
+
+- **cli**: Token and connect commands, host column in peers
+  ([`3843041`](https://github.com/Stupidoodle/peerbus/commit/384304169e4ac40bc1e67babfd4fef54dfcf04f1))
+
+- **client**: Use a bus on another machine
+  ([`66a76fb`](https://github.com/Stupidoodle/peerbus/commit/66a76fbf0acbdbaaaf536e7725f62443753814d9))
+
+- **daemon**: Token auth and per-machine name ownership
+  ([`104c0d1`](https://github.com/Stupidoodle/peerbus/commit/104c0d1ebe8d10c9c1f125d58cd7b09d795a6739))
+
+- **store**: Remember which machine each peer is on
+  ([`e1d2ccd`](https://github.com/Stupidoodle/peerbus/commit/e1d2ccdfad37a22b5318491f994039b9ea3b66e4))
+
+### Refactoring
+
+- **identity**: Share the name-suffix rule with the daemon
+  ([`40dd7d9`](https://github.com/Stupidoodle/peerbus/commit/40dd7d95be7b91dfb0e5bdfee50b1795df0078f1))
+
+
 ## v0.1.0 (2026-12-20)
 
 ### Chores
