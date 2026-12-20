@@ -137,8 +137,8 @@ a hostname).
 ## Requirements
 
 [uv](https://docs.astral.sh/uv), which the installer offers to set up; uv fetches Python 3.15 by
-itself. Tested on macOS; Linux should work (it uses `ps`, tmux if present, and a localhost port) but
-is untested so far. No Windows yet.
+itself. Tested on macOS and Debian 13, including a bus shared between them over Tailscale. No Windows
+yet.
 
 ## License
 
