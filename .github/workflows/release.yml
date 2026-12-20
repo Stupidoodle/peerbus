@@ -1,0 +1,45 @@
+# Push a tag vX.Y.Z to publish to PyPI and npm with trusted publishing (OIDC): no tokens stored.
+# One-time setup: add this workflow as a (pending) trusted publisher on pypi.org, environment "pypi";
+# publish npm/ once by hand, then add the workflow as its trusted publisher on npmjs.com, environment "npm".
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions: {}
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Every manifest carries the tag's version
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          grep -q "^version = \"$v\"" pyproject.toml
+          grep -q "\"version\": \"$v\"" npm/package.json
+          grep -q "\"version\": \"$v\"" .claude-plugin/plugin.json
+  pypi:
+    needs: versions
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - run: uv build
+      - run: uv publish --trusted-publishing always
+  npm:
+    needs: pypi
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, registry-url: "https://registry.npmjs.org" }
+      - name: Publish unless this version is already on npm (the very first one goes up by hand)
+        working-directory: npm
+        run: |
+          v="$(node -p 'require("./package.json").version')"
+          if npm view "peerbus@$v" version >/dev/null 2>&1; then echo "peerbus@$v already on npm"; exit 0; fi
+          npm publish --provenance --access public
