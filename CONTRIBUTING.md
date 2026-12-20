@@ -8,7 +8,7 @@ requests are welcome, and support for another harness is the most useful one you
 ```sh
 git clone https://github.com/Stupidoodle/peerbus && cd peerbus
 uv sync
-uvx ruff check src/          # must stay clean
+uvx ruff check src/ tests/   # must stay clean
 uv run pytest                # access rules against a real daemon, about 20 s
 ```
 

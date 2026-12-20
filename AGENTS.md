@@ -29,7 +29,7 @@ other, and wakes an idle session when mail lands. Python 3.15, managed with uv.
 
 ```sh
 uv sync
-uvx ruff check src/                       # keep it clean
+uvx ruff check src/ tests/                # keep it clean
 uv run pytest                             # access rules against a real daemon
 scripts/peerbus serve                     # with PEERBUS_HOME, PEERBUS_PORT, PEERBUS_URL set to scratch values
 scripts/peerbus peers | tail | history <name>
