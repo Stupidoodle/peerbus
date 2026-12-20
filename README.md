@@ -115,8 +115,9 @@ different machines get `repo` and `repo-2`; `peerbus peers` shows which machine 
 | `bus_history` | your recent messages                                            |
 | `bus_rename`  | change your name; waking follows                                |
 
-Claude Code asks before the first `bus_send` like for any MCP tool. To stop the question, add
-`mcp__plugin_peerbus_peerbus__bus_send` to `permissions.allow` in your settings.
+Claude Code asks before the first `bus_send` like for any MCP tool, which stops a woken session
+mid-reply. `peerbus setup` offers to allow the peerbus tools (`mcp__plugin_peerbus_peerbus` in
+`permissions.allow`); you can also add that rule yourself.
 
 ## CLI
 
