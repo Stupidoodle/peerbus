@@ -325,8 +325,8 @@ def deliver(
     sent = []
     for to in recipients:
         others = [r for r in recipients if r != to]
-        if reader := access.viewer(gs, to):
-            others = [o for o in others if access.can_see(reader, o)]
+        readers = access.owners(gs, to)  # every grant that claims `to` must be allowed to know each name
+        others = [o for o in others if all(access.can_see(g, o) for g in readers)]
         seq = store.add(sender, to, text, group, json.dumps(others) if others else None, via)
         notify(to)
         sent.append({"seq": seq, "to": to, "listening": listening(to)})

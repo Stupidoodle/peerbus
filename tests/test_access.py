@@ -392,3 +392,15 @@ def test_the_first_grant_writes_the_token_file_even_with_a_token_in_the_shell(bu
     r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30, check=False)
     assert r.returncode == 0, r.stderr
     assert bus.call("GET", "/api/v1/peers", bus.admin()).status_code == 200
+
+
+def test_cc_is_trimmed_for_every_grant_that_claims_the_reader(bus: Bus) -> None:
+    for n in ("lead", "qa"):
+        bus.call("POST", "/api/v1/join", json={"name": n, "harness": "t"})
+    bus.grant("pool", "--name", "worker-*", "--allow", "lead,qa")
+    one = bus.grant("worker-1", "--allow", "lead")
+    assert bus.call("POST", "/api/v1/join", one, json={"name": "x", "harness": "t", "pid": 101}).json()["name"] == "worker-1"
+    admin = bus.admin()
+    bus.call("POST", "/api/v1/send", admin, json={"sender": "lead", "to": "worker-1", "text": "hi @qa"})
+    copy = next(m for m in bus.call("GET", "/api/v1/history?name=worker-1", admin).json() if m["text"] == "hi @qa")
+    assert copy["cc"] is None

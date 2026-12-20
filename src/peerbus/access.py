@@ -117,8 +117,3 @@ def reserved_by(grants: list[Auth], name: str) -> Auth | None:
     """The grant that reserves exactly `name`, so no other session can take it."""
     return next((g for g in grants if g.role in OWNING_ROLES and g.exact and g.name_pattern == name), None)
 
-
-def viewer(grants: list[Auth], name: str) -> Auth | None:
-    """Whose eyes a copy for `name` is read with: the grant that claims it, if any."""
-    found = owners(grants, name)
-    return found[0] if found else None
