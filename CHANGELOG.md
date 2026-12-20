@@ -2,6 +2,49 @@
 
 <!-- version list -->
 
+## v0.5.3 (2026-12-20)
+
+### Bug Fixes
+
+- **access**: An observer sees only its allow list, and no grant owns every name
+  ([`fe5d012`](https://github.com/Stupidoodle/peerbus/commit/fe5d012196f6472395fd5f3c0fbc8e30319c9a36))
+
+- **access**: The first grant writes the bus token even with PEERBUS_TOKEN set in the shell
+  ([`5e0102f`](https://github.com/Stupidoodle/peerbus/commit/5e0102f4086a8c6093f8570ecc46969152ee65cd))
+
+- **access**: Update --allow '' empties the lists instead of keeping the old ones
+  ([`8e09cdc`](https://github.com/Stupidoodle/peerbus/commit/8e09cdccf2459b8590d5e60c1e6d225e663db27e))
+
+- **cli**: Peerbus restart only ever stops a peerbus daemon
+  ([`83ce8d2`](https://github.com/Stupidoodle/peerbus/commit/83ce8d2b4e5e30971b010667d97cab175e8bc63f))
+
+- **cli**: Token and access grant refuse to print a secret the running daemon would ignore
+  ([`435a23b`](https://github.com/Stupidoodle/peerbus/commit/435a23bd574755a8223dd8aa9eb5aaf6561d38a5))
+
+- **daemon**: A grant reads nothing from before it was made
+  ([`fbca148`](https://github.com/Stupidoodle/peerbus/commit/fbca1483b2e6e1b7a0a6cad58339e8d84919b82f))
+
+- **daemon**: A grant's session that never joined still leaves when the grant is revoked
+  ([`78d33c0`](https://github.com/Stupidoodle/peerbus/commit/78d33c0953d940ec873f57f99f4e8b09eff2f518))
+
+- **daemon**: Cc is trimmed for every grant that claims the reader
+  ([`51be670`](https://github.com/Stupidoodle/peerbus/commit/51be670597a3827df4c19de0d90e894e2f88179c))
+
+- **daemon**: Changing a grant ends the streams opened under its old rules
+  ([`5cd631e`](https://github.com/Stupidoodle/peerbus/commit/5cd631e98fa5421a64cb6991b2034d0227ecdb4d))
+
+- **daemon**: History limit is checked and kept to 1-500
+  ([`66111e4`](https://github.com/Stupidoodle/peerbus/commit/66111e4aaec08f5b0a318b2fdb56cde8aaed8d26))
+
+- **hooks**: The prompt hook on a scoped machine sends as the grant's name
+  ([`d3dbec5`](https://github.com/Stupidoodle/peerbus/commit/d3dbec53082e03c01777d6b454c8201faad2a8e6))
+
+### Code Style
+
+- One blank line between the access tests
+  ([`94652f0`](https://github.com/Stupidoodle/peerbus/commit/94652f02765eb40ccec10ff3cde94f901c48627f))
+
+
 ## v0.5.2 (2026-12-20)
 
 ### Bug Fixes
