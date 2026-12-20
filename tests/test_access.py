@@ -309,3 +309,19 @@ def test_a_listener_rides_through_a_daemon_restart(bus: Bus) -> None:
     assert bus.call("POST", "/api/v1/send", json={"sender": "a", "to": "solo", "text": "after restart"}).status_code == 200
     out, _ = listener.communicate(timeout=15)
     assert "after restart" in out
+
+
+def test_a_listener_survives_a_new_bus_token(bus: Bus) -> None:
+    """Rotating the bus token ends old streams; local clients reopen them with the new token by themselves."""
+    assert bus.cli("token").returncode == 0
+    listener = subprocess.Popen(
+        [sys.executable, "-m", "peerbus", "listen", "solo"], env=bus.env, stdout=subprocess.PIPE, text=True
+    )
+    time.sleep(1.5)
+    assert bus.cli("token", "--new").returncode == 0
+    time.sleep(7)  # past the 5 s re-check, so the old stream has ended and the listener reconnected
+    assert listener.poll() is None, "the listener exited instead of reconnecting"
+    r = bus.call("POST", "/api/v1/send", bus.admin(), json={"sender": "a", "to": "solo", "text": "new token"})
+    assert r.status_code == 200
+    out, _ = listener.communicate(timeout=15)
+    assert "new token" in out
