@@ -175,7 +175,7 @@ def still_valid(auth: Auth) -> bool:
     """The token a stream was opened with still opens it: not revoked, expired or rotated."""
     if auth.grant_id:
         row = store.grant(grant_id=auth.grant_id)
-        return bool(row) and access.live(row) and row["token_sha256"] == auth.token_digest
+        return bool(row) and access.live(row) and access.from_grant(row) == auth  # any change ends the stream
     token = config.serve_token()
     if auth.token_digest:
         return bool(token) and hmac.compare_digest(access.digest(token), auth.token_digest)

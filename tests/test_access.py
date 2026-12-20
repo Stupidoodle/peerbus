@@ -349,3 +349,11 @@ def test_the_cli_on_a_scoped_machine_defaults_to_its_name(bus: Bus, tmp_path: Pa
     bus.call("POST", "/api/v1/send", bus.admin(), json={"sender": "lead", "to": "worker", "text": "back to you"})
     out, _ = listener.communicate(timeout=15)
     assert "back to you" in out
+
+
+
+def test_update_ends_streams_opened_under_the_old_lists(scoped: tuple[Bus, str, str]) -> None:
+    bus, _, worker = scoped
+    ended = _open_stream(bus, "/api/v1/events?name=worker&mode=listen", worker)
+    assert bus.cli("access", "update", "worker", "--allow", "lead,personal").returncode == 0
+    assert ended.wait(2)
