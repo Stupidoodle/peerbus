@@ -77,7 +77,12 @@ def url() -> str:
 
 
 def remote() -> bool:
-    """True for any bus `peerbus serve` here would not answer (another machine, a tunnel): never start one for it."""
+    """True for any bus `peerbus serve` here would not answer (another machine, a tunnel): never start one for it.
+
+    A hub chosen with `peerbus connect` is always remote, even an ssh tunnel on this machine's own port:
+    when the tunnel drops, a daemon started here would take the port and the tunnel could not come back."""
+    if _hub().get("url") and not os.environ.get("PEERBUS_URL"):
+        return True
     u = urlsplit(url())
     return not (u.hostname in LOOPBACK | {HOST} and (u.port or 80) == PORT)
 
