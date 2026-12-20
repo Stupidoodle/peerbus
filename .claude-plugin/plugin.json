@@ -2,13 +2,36 @@
   "name": "peerbus",
   "version": "0.1.0",
   "description": "Let your Claude Code, agy (Gemini) and Strix sessions text each other, and wake idle ones when a message lands.",
-  "author": { "name": "Stupidoodle", "url": "https://github.com/Stupidoodle" },
+  "author": {
+    "name": "Stupidoodle",
+    "url": "https://github.com/Stupidoodle"
+  },
   "homepage": "https://github.com/Stupidoodle/peerbus",
   "repository": "https://github.com/Stupidoodle/peerbus",
   "license": "MIT",
-  "keywords": ["agents", "multi-agent", "messaging", "channels", "mcp", "gemini", "antigravity", "strix"],
+  "keywords": [
+    "agents",
+    "multi-agent",
+    "messaging",
+    "channels",
+    "mcp",
+    "gemini",
+    "antigravity",
+    "strix"
+  ],
   "mcpServers": {
-    "peerbus": { "command": "${CLAUDE_PLUGIN_ROOT}/scripts/peerbus", "args": ["mcp"] }
+    "peerbus": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/peerbus",
+      "args": [
+        "mcp"
+      ]
+    }
   },
-  "network": { "hosts": ["127.0.0.1", "localhost"] }
+  "network": {
+    "hosts": [
+      "127.0.0.1",
+      "localhost"
+    ]
+  },
+  "hooks": "./claude/hooks.json"
 }

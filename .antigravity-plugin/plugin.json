@@ -1,0 +1,22 @@
+{
+  "name": "peerbus",
+  "version": "0.1.0",
+  "description": "Let your Claude Code, agy (Gemini) and Strix sessions text each other, and wake idle ones when a message lands.",
+  "author": {
+    "name": "Stupidoodle",
+    "url": "https://github.com/Stupidoodle"
+  },
+  "homepage": "https://github.com/Stupidoodle/peerbus",
+  "repository": "https://github.com/Stupidoodle/peerbus",
+  "license": "MIT",
+  "keywords": [
+    "agents",
+    "multi-agent",
+    "messaging",
+    "channels",
+    "mcp",
+    "gemini",
+    "antigravity",
+    "strix"
+  ]
+}
