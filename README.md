@@ -117,3 +117,5 @@ is untested so far. No Windows yet.
 ## License
 
 MIT
+
+<!-- mcp-name: io.github.stupidoodle/peerbus -->
