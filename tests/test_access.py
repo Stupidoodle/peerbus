@@ -376,3 +376,11 @@ def test_a_scoped_listener_that_never_joined_leaves_with_its_grant(bus: Bus) -> 
     assert row["host"].startswith("grant:")
     assert bus.cli("access", "revoke", "worker").returncode == 0
     assert "worker" not in names(bus.call("GET", "/api/v1/peers", admin).json())
+
+
+def test_an_observer_owns_no_name(scoped: tuple[Bus, str, str]) -> None:
+    bus, admin, _ = scoped
+    bus.call("POST", "/api/v1/join", admin, json={"name": "auditor", "harness": "t"})
+    observer = bus.grant("auditor", "--role", "observer", "--allow", "lead")
+    assert names(bus.call("GET", "/api/v1/peers", observer).json()) == {"lead"}
+    assert bus.cli("access", "grant", "everyone", "--name", "*", "--allow", "lead").returncode != 0

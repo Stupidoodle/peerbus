@@ -89,6 +89,8 @@ def grant(a: argparse.Namespace) -> None:
     allow_to, allow_from = _lists(a)
     if a.role in access.OWNING_ROLES and not allow_to:
         raise client.BusError("name who it may reach: --allow NAME[,NAME...]")
+    if a.role in access.OWNING_ROLES and pattern == "*":
+        raise client.BusError("a grant that owns every name is the bus token: use `peerbus token` for that")
     _ensure_admin_token()
     token, grant_id = access.new_token(), f"g_{secrets.token_hex(4)}"
     store.add_grant({

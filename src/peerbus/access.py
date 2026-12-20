@@ -91,7 +91,8 @@ def matches(name: str, pats: tuple[str, ...]) -> bool:
 
 
 def owns(auth: Auth, name: str) -> bool:
-    return auth.admin or fnmatchcase(name, auth.name_pattern)
+    """Acts as `name`. Observers own no name: they see only their allow lists."""
+    return auth.admin or (auth.role in OWNING_ROLES and fnmatchcase(name, auth.name_pattern))
 
 
 def can_see(auth: Auth, name: str) -> bool:
