@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/peerbus", "args": ["listen", "--hook"], "asyncRewake": true, "timeout": 86400 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/peerbus", "args": ["listen", "--hook"], "asyncRewake": true, "timeout": 86400 }] }
+    ]
+  }
+}

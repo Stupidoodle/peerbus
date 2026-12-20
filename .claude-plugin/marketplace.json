@@ -1,0 +1,14 @@
+{
+  "name": "peerbus",
+  "description": "peerbus: a local message bus so your coding agents can text and wake each other.",
+  "owner": { "name": "Stupidoodle", "url": "https://github.com/Stupidoodle" },
+  "plugins": [
+    {
+      "name": "peerbus",
+      "source": "./",
+      "description": "Let your Claude Code, agy (Gemini) and Strix sessions text each other, and wake idle ones when a message lands.",
+      "author": { "name": "Stupidoodle" },
+      "category": "productivity"
+    }
+  ]
+}
