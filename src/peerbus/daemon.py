@@ -414,7 +414,11 @@ async def history(request: Request) -> JSONResponse:
         bound(auth, name, "read the history of")
     if not access.can_see(auth, name):
         return JSONResponse([])  # the same answer as for a name that never existed
-    rows = store.history(name, int(request.query_params.get("limit", "20")))
+    try:
+        limit = min(max(int(request.query_params.get("limit", "20")), 1), 500)
+    except ValueError:
+        raise Rejected(400, "limit must be a number") from None
+    rows = store.history(name, limit)
     view = seen_by(auth)
     return JSONResponse(view(rows) if view else rows)
 

@@ -413,3 +413,11 @@ def test_a_grant_reads_nothing_from_before_it_existed(bus: Bus) -> None:
     worker = bus.grant("worker", "--allow", "lead")
     bus.call("POST", "/api/v1/send", bus.admin(), json={"sender": "lead", "to": "worker", "text": "after"})
     assert [m["text"] for m in bus.call("GET", "/api/v1/history?name=worker", worker).json()] == ["after"]
+
+
+def test_history_limit_is_checked(scoped: tuple[Bus, str, str]) -> None:
+    bus, admin, _ = scoped
+    assert bus.call("GET", "/api/v1/history?name=lead&limit=abc", admin).status_code == 400
+    for text in ("one", "two"):
+        bus.call("POST", "/api/v1/send", admin, json={"sender": "personal", "to": "lead", "text": text})
+    assert len(bus.call("GET", "/api/v1/history?name=lead&limit=0", admin).json()) == 1  # clamped to 1..500
