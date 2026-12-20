@@ -2,6 +2,41 @@
 
 <!-- version list -->
 
+## v0.5.0 (2026-12-20)
+
+### Bug Fixes
+
+- **config**: A hub chosen with connect is remote, even through a tunnel on this machine's port
+  ([`abfe78e`](https://github.com/Stupidoodle/peerbus/commit/abfe78eb65c70ea07c31eb4b8f3ab6363eb6dcae))
+
+### Documentation
+
+- @ in agy is sent by the agent, codex queue needs --message, setup steps ask through Setup.step
+  ([`722dd94`](https://github.com/Stupidoodle/peerbus/commit/722dd9458f27fec7d095001843105c3bae6519a8))
+
+- Scoped access, peerbus restart, the test suite and the new endpoints
+  ([`5b11603`](https://github.com/Stupidoodle/peerbus/commit/5b116037d0b2091a239c9cf284823f5bbce30ac3))
+
+### Features
+
+- **cli**: Peerbus access grant, list, update, rotate and revoke
+  ([`6c27698`](https://github.com/Stupidoodle/peerbus/commit/6c27698ef93107f832c3c24b7a4788afa1c4a773))
+
+- **cli**: Peerbus restart, and a note when the daemon is older than the CLI
+  ([`a46dd23`](https://github.com/Stupidoodle/peerbus/commit/a46dd236590919a421a36b976aba2fc0ddc428e2))
+
+- **daemon**: Scoped tokens, enforced on every endpoint
+  ([`4224221`](https://github.com/Stupidoodle/peerbus/commit/42242212394144e3f06e200aa9b4ecbee603f7a4))
+
+- **store**: Grants table; a token is kept only as its sha256
+  ([`390ff87`](https://github.com/Stupidoodle/peerbus/commit/390ff87603b52aeaffc21ad220ce0afbe0d52a0b))
+
+### Testing
+
+- Scoped access and restarts against a real daemon
+  ([`ed2669a`](https://github.com/Stupidoodle/peerbus/commit/ed2669acc12e19d777a95d2127d5234af345e5a5))
+
+
 ## v0.4.0 (2026-12-20)
 
 ### Code Style
