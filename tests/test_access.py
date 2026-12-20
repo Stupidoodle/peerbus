@@ -357,3 +357,11 @@ def test_update_ends_streams_opened_under_the_old_lists(scoped: tuple[Bus, str, 
     ended = _open_stream(bus, "/api/v1/events?name=worker&mode=listen", worker)
     assert bus.cli("access", "update", "worker", "--allow", "lead,personal").returncode == 0
     assert ended.wait(2)
+
+
+def test_update_with_an_empty_allow_list_shuts_the_grant(scoped: tuple[Bus, str, str]) -> None:
+    bus, _, worker = scoped
+    assert bus.cli("access", "update", "worker", "--allow", "").returncode == 0
+    me = bus.call("GET", "/api/v1/whoami", worker).json()
+    assert me["allow_to"] == [] and me["allow_from"] == []
+    assert names(bus.call("GET", "/api/v1/peers", worker).json()) == {"worker"}

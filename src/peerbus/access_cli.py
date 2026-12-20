@@ -114,8 +114,10 @@ def update(a: argparse.Namespace) -> None:
         raise client.BusError(f"no grant named {label!r}")
     try:  # only what is given changes; --allow sets both lists
         both = access.patterns(a.allow) if a.allow is not None else None
-        allow_to = access.patterns(a.allow_to) if a.allow_to is not None else both or tuple(g["allow_to"])
-        allow_from = access.patterns(a.allow_from) if a.allow_from is not None else both or tuple(g["allow_from"])
+        keep_to = both if both is not None else tuple(g["allow_to"])  # --allow '' empties the lists
+        keep_from = both if both is not None else tuple(g["allow_from"])
+        allow_to = access.patterns(a.allow_to) if a.allow_to is not None else keep_to
+        allow_from = access.patterns(a.allow_from) if a.allow_from is not None else keep_from
     except ValueError as exc:
         raise client.BusError(str(exc)) from exc
     fields: dict[str, object] = {"allow_to": allow_to, "allow_from": allow_from}
