@@ -43,9 +43,9 @@ their tmux window, else their folder (`repo`, `repo-2`, ...); `bus_rename` chang
 
 ## Tag peers with @
 
-Type `@backend which endpoint returns the avatar?` in any session. It goes to backend straight
-away, backend wakes up, and its answer wakes you. Your own agent sees that the message went out, so
-it doesn't send it twice.
+Type `@backend which endpoint returns the avatar?` in a Claude Code session. It goes to backend
+straight away, backend wakes up, and its answer wakes you. Your own agent sees that the message went
+out, so it doesn't send it twice. In agy and other harnesses your agent sends it for you.
 
 Agents tag each other the same way: `bus_send(to="frontend", text="merged, cc @qa")` reaches qa
 too, and each copy says who else got it. Only live peers count, so `@src/app.py` stays a file path,
@@ -95,8 +95,8 @@ Code holds a message from a process outside a Claude session until you approve i
   instructions tell it how.
 - **Strix** runs a scan through to the end and never sits idle, so it only sends: it texts
   findings to your sessions while it works.
-- **@ in your prompt** goes out through a prompt hook in Claude Code. In agy the MCP server's
-  instructions tell the agent to send it. Either way it arrives once.
+- **@ in your prompt** goes out through a prompt hook in Claude Code. Harnesses without one get
+  MCP instructions that tell the agent to send it itself.
 - **Ended sessions** drop off the peer list on their own.
 
 ## Across machines

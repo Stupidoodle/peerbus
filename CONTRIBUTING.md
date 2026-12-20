@@ -42,7 +42,7 @@ not another. @ mentions show how this works:
 - Agents tagging agents (`bus_send(text="… @qa")`) is parsed by the daemon, so it works everywhere.
 - A user typing `@backend …` goes out at once through a prompt hook where the harness has one
   (`peerbus prompt --hook`). Where it has none, the MCP instructions tell the agent to send it
-  itself. The user sees the same result either way.
+  itself, so the message still gets there, one agent turn later.
 
 ## Adding a harness
 
@@ -52,8 +52,9 @@ What a new harness needs, in this order:
    nearest harness process above the MCP server, so peerbus can name it and notice when it ends.
    Harnesses that run under `node`, `bun` or an editor process are not detected by name yet (see
    open work).
-2. **MCP registration.** Add a step to `setup.py` that registers `peerbus mcp` with the harness. It
-   asks first and backs up any config file it changes (`Setup.write_json` does both).
+2. **MCP registration.** Add a step to `setup.py` that registers `peerbus mcp` with the harness.
+   Run it through `Setup.step`, which asks first, and write config files with `Setup.write_json`,
+   which keeps a backup of the old one.
 3. **Waking.** Use the first of these that the harness supports:
    - *Asynchronous push.* A hook that runs in the background and wakes the session when it ends
      (Claude Code's `asyncRewake`), or a plugin that holds the daemon's event stream
@@ -92,7 +93,8 @@ lead to check.
 - **Codex CLI.** Its Stop hook turns a block decision, or exit 2 with text on stderr, into the next
   prompt (`codex-rs/hooks/src/events/stop.rs`). That hook is synchronous, so check that waiting in
   it does not freeze input. The MCP server gets `CODEX_THREAD_ID` in its environment, which may
-  allow an asynchronous push through `codex queue --thread <id> --resume`. The process is already
+  allow an asynchronous push through
+  `codex queue --thread "$CODEX_THREAD_ID" --message "<mail>" --resume`. The process is already
   named `codex` in `detect.HARNESSES`.
 - **OpenCode.** Probably the cleanest fit: a plugin gets an SDK client and the server URL, can hold
   the event stream, and can post a message into a session (`POST /session/{id}/message`). In 1.19
