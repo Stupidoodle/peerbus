@@ -48,8 +48,9 @@ def url() -> str:
 
 
 def remote() -> bool:
-    """True when the bus lives on another machine: never start a local daemon for it."""
-    return url() != LOCAL_URL and (urlsplit(url()).hostname or "") not in LOOPBACK
+    """True for any bus `peerbus serve` here would not answer (another machine, a tunnel): never start one for it."""
+    u = urlsplit(url())
+    return not (u.hostname in LOOPBACK | {HOST} and (u.port or 80) == PORT)
 
 
 def serve_token() -> str:
@@ -58,7 +59,12 @@ def serve_token() -> str:
 
 
 def client_token() -> str:
-    return os.environ.get("PEERBUS_TOKEN") or _hub().get("token", "") or _read(TOKEN_FILE)
+    """The token to send: the hub's for the hub, this machine's own only to this machine's bus, never elsewhere."""
+    if env := os.environ.get("PEERBUS_TOKEN"):
+        return env
+    if url() == (hub := _hub()).get("url"):
+        return hub.get("token", "")
+    return "" if remote() else _read(TOKEN_FILE)
 
 
 def _source() -> str:
