@@ -72,6 +72,9 @@ def _restart(_: argparse.Namespace) -> None:
     if not pid:  # a daemon older than whoami: find it by its port
         out = subprocess.run(["lsof", "-ti", f"tcp:{config.PORT}", "-sTCP:LISTEN"], capture_output=True, text=True, check=False)
         pid = int(out.stdout.split()[0]) if out.stdout.split() else None
+    command = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, check=False).stdout
+    if pid and not re.search(r"\bpeerbus serve\b", command):  # only ever stop a peerbus daemon
+        raise client.BusError(f"port {config.PORT} is held by pid {pid}, which is not peerbus: not stopping it")
     if pid:
         os.kill(pid, signal.SIGTERM)
         deadline = time.monotonic() + 10
