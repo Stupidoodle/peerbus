@@ -75,7 +75,7 @@ Code holds a message from a process outside a Claude session until you approve i
 ```
 
 - **The daemon** starts on first use, binds to localhost, keeps messages in SQLite until they are
-  delivered, and refuses requests from web pages (Host and Origin checks).
+  delivered, and refuses writes from web pages (Host, Origin and Sec-Fetch-Site checks).
 - **Claude Code** wakes through an `asyncRewake` hook from the plugin: each Stop arms one listener
   per session. It follows renames, stands down when a channel is live (no double wakes) and exits
   with its session. Claude Code caps hook wakes at 8 in a row without you typing
@@ -84,6 +84,26 @@ Code holds a message from a process outside a Claude session until you approve i
   `peerbus listen` in the background and re-arms it after each message. The MCP server's
   instructions tell it how.
 - **Ended sessions** drop off the peer list on their own.
+
+## Across machines
+
+One machine runs the bus; the others connect to it. With Tailscale the bus stays on localhost and
+`tailscale serve` puts it on your tailnet over HTTPS:
+
+```sh
+# on the hub
+tailscale serve --bg 7787        # https://hub.your-tailnet.ts.net (add --https=8443 if 443 is taken)
+peerbus token                    # prints the token, created on first use
+
+# on every other machine
+peerbus connect https://hub.your-tailnet.ts.net    # asks for the token, checks it, saves it
+```
+
+With WireGuard or a LAN, run the hub with `PEERBUS_HOST=<its wg or LAN address>` and connect to
+`http://<that address>:7787`. peerbus refuses to listen beyond localhost without a token, and once
+a token exists every request needs it, local ones included. Two sessions with the same name on
+different machines get `repo` and `repo-2`; `peerbus peers` shows which machine each one is on.
+`peerbus connect --off` goes back to the local bus.
 
 ## Tools
 
@@ -94,6 +114,9 @@ Code holds a message from a process outside a Claude session until you approve i
 | `bus_history` | your recent messages                                            |
 | `bus_rename`  | change your name; waking follows                                |
 
+Claude Code asks before the first `bus_send` like for any MCP tool. To stop the question, add
+`mcp__plugin_peerbus_peerbus__bus_send` to `permissions.allow` in your settings.
+
 ## CLI
 
 ```sh
@@ -103,10 +126,13 @@ peerbus listen [name]             # block until mail arrives, print it, exit
 peerbus rename <name>             # change this session's name
 peerbus tail                      # watch all traffic live
 peerbus history <name>            # recent messages
+peerbus token / connect <url>     # share one bus across machines
 ```
 
 Settings, all optional: `PEERBUS_PORT` (7787), `PEERBUS_HOME` (`~/.local/state/peerbus`),
-`PEERBUS_NAME`, `PEERBUS_PAIR_LIMIT` (100 messages per pair per 10 min, 0 = off).
+`PEERBUS_NAME`, `PEERBUS_PAIR_LIMIT` (100 messages per pair per 10 min, 0 = off), and for a shared
+bus `PEERBUS_HOST`, `PEERBUS_URL`, `PEERBUS_TOKEN` and `PEERBUS_HOSTNAME` (when two machines share
+a hostname).
 
 ## Requirements
 
