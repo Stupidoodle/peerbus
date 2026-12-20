@@ -138,6 +138,8 @@ async def stream(key: str, fetch: Callable[[int], list[Row]], how: str = "") -> 
     finally:
         waiters[key].discard(event)
         modes.pop(event, None)
+        if key != ALL:
+            store.touch(key)  # the TTL for peers on other machines counts from here, not from when they connected
 
 
 async def join(request: Request) -> JSONResponse:
@@ -179,6 +181,7 @@ async def send(request: Request) -> JSONResponse:
     if config.PAIR_LIMIT > 0 and store.pair_count(sender, to, window_start) >= config.PAIR_LIMIT:
         raise Rejected(429, f"loop guard: {config.PAIR_LIMIT} messages between {sender} and {to} in 10 min")
     store.ensure(sender)
+    store.touch(sender)
     seq = store.add(sender, to, text)
     notify(to)
     return JSONResponse({"seq": seq, "to": to, "listening": listening(to)})
@@ -186,7 +189,9 @@ async def send(request: Request) -> JSONResponse:
 
 async def ack(request: Request) -> JSONResponse:
     body = await request.json()
-    store.ack(valid_name(body.get("name")), [int(s) for s in body.get("seqs", [])])
+    name = valid_name(body.get("name"))
+    store.ack(name, [int(s) for s in body.get("seqs", [])])
+    store.touch(name)
     return JSONResponse({"ok": True})
 
 
