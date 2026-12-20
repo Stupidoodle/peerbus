@@ -63,3 +63,8 @@ mask_initial_release = false
 [tool.semantic_release.commit_parser_options]
 minor_tags = ["feat"]
 patch_tags = ["fix", "perf"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
