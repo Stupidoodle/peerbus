@@ -15,6 +15,7 @@ from typing import Any
 lazy import fcntl
 
 lazy from peerbus import (
+    access_cli,
     client,
     config,
     daemon,
@@ -54,8 +55,6 @@ def _token(a: argparse.Namespace) -> None:
         _write_private(config.TOKEN_FILE, secrets.token_urlsafe(32))
     print(config.TOKEN_FILE.read_text().strip())
     print(f"on your other machines: {config.CLI} connect <this bus's URL>, then paste the token", file=sys.stderr)
-
-
 def _connect(a: argparse.Namespace) -> None:
     if a.off:
         config.HUB_FILE.unlink(missing_ok=True)
@@ -70,11 +69,14 @@ def _connect(a: argparse.Namespace) -> None:
     )
     _write_private(config.HUB_FILE, json.dumps({"url": a.url.rstrip("/"), "token": token.strip()}))
     try:
-        found = client.peers()
-    except client.BusError:
-        config.HUB_FILE.unlink(missing_ok=True)
-        raise
-    print(f"connected to {config.url()} ({len(found)} peers). Sessions started from now on use it.")
+        me = client.whoami()
+    except client.BusError as exc:
+        if "404" not in str(exc) and "Not Found" not in str(exc):
+            config.HUB_FILE.unlink(missing_ok=True)
+            raise
+        me = {"role": "admin", "count": len(client.peers())}  # a hub older than whoami
+    scope = "" if me["role"] == "admin" else f" as {me['name']} ({me['role']}, reaches {', '.join(me['allow_to']) or 'no one'})"
+    print(f"connected to {config.url()}{scope}. Sessions started from now on use it.")
 
 
 def _rename(a: argparse.Namespace) -> None:
@@ -273,6 +275,7 @@ def main() -> None:
     cn.add_argument("url", nargs="?", default="", help="the hub, e.g. https://hub.your-tailnet.ts.net")
     cn.add_argument("--off", action="store_true", help="go back to this machine's own bus")
     cn.set_defaults(fn=_connect)
+    access_cli.register(sub)
     st = sub.add_parser("setup", help="wire peerbus into Claude Code, agy and Strix (asks before each change)")
     st.add_argument("--yes", action="store_true", help="accept every step; the optional root step stays off")
     st.add_argument("--allowlist", action="store_true", help="with --yes: also run the root channel-allowlist step")

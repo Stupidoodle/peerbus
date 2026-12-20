@@ -98,6 +98,26 @@ def peers() -> list[dict[str, Any]]:
     return _call("GET", "/api/v1/peers")
 
 
+def whoami() -> dict[str, Any]:
+    """What this machine's token may do on the bus (role, name, allow lists), and the bus's version."""
+    return _call("GET", "/api/v1/whoami")
+
+
+def grant_changed(grant_id: str) -> None:
+    """Tell a running daemon a grant changed, so it ends that grant's open streams now."""
+    with contextlib.suppress(httpx.TransportError):
+        _request("POST", "/api/v1/grants/kick", json={"grant_id": grant_id})
+
+
+def open_without_token() -> bool:
+    """Whether the bus answers a request that carries no token, as a daemon older than token auth does."""
+    try:
+        with httpx.Client(base_url=config.url(), timeout=5) as c:
+            return c.get("/api/v1/peers").status_code != 401
+    except httpx.TransportError:
+        return False
+
+
 def send(sender: str, to: str, text: str) -> dict[str, Any]:
     return _call("POST", "/api/v1/send", json={"sender": sender, "to": to, "text": text})
 
