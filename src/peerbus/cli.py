@@ -30,7 +30,7 @@ def _join(a: argparse.Namespace) -> None:
 def _peers(_: argparse.Namespace) -> None:
     for p in client.peers():
         seen = time.strftime("%H:%M:%S", time.localtime(p["last_seen"]))
-        print(f"{p['name']:<24} {p['host'] or '-':<14} {p['harness']:<14} {p['mode'] or 'asleep':<10} seen {seen}")
+        print(f"{p['name']:<24} {p.get('host') or '-':<14} {p['harness']:<14} {p['mode'] or 'asleep':<10} seen {seen}")
 
 
 def _write_private(path: Path, text: str) -> None:
