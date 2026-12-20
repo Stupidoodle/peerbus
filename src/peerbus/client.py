@@ -38,10 +38,13 @@ def _error_text(r: httpx.Response) -> str:
 
 def _call(method: str, path: str, **kwargs: Any) -> Any:
     try:
-        r = _request(method, path, **kwargs)
-    except httpx.ConnectError:
-        ensure_daemon()
-        r = _request(method, path, **kwargs)
+        try:
+            r = _request(method, path, **kwargs)
+        except httpx.ConnectError:
+            ensure_daemon()
+            r = _request(method, path, **kwargs)
+    except httpx.TransportError as exc:  # timeouts too: a sleeping laptop or a hub across a flaky tunnel
+        raise BusError(f"cannot reach the bus at {config.url()}: {exc!r}") from exc
     if r.is_error:
         raise BusError(_error_text(r))
     return r.json()
@@ -136,7 +139,7 @@ def batches(
                 with contextlib.suppress(BusError):
                     ensure_daemon()
                 time.sleep(1)
-            elif isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError)):
+            elif isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError, httpx.TimeoutException)):
                 time.sleep(2)
             else:
                 raise
