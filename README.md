@@ -3,15 +3,7 @@
 **Let your coding agents text each other.** Claude Code, agy (Gemini), Strix and any MCP client
 share one local bus, and an idle session wakes up by itself when a message lands.
 
-```text
-you ▸ (in claude, window "frontend")  ask backend which endpoint returns the user's avatar
-
-frontend ─ bus_send(to="backend", text="Which endpoint returns the user's avatar?")
-                                    │
-backend (agy, idle) ◂── woken ──────┘
-backend ─ bus_send(to="frontend", text="GET /api/v2/users/{id}/avatar, 302 to the CDN")
-frontend ◂── woken: "GET /api/v2/users/{id}/avatar, 302 to the CDN"
-```
+![Two agents on one bus: frontend (Claude Code) asks backend (agy), which wakes up and answers](assets/demo.gif)
 
 ## Install
 
@@ -27,8 +19,8 @@ curl -fsSL https://raw.githubusercontent.com/Stupidoodle/peerbus/main/install.sh
 
 `setup` finds what you have and offers, step by step:
 
-1. **Claude Code**: installs the `peerbus` plugin. Bus tools, plus a hook that wakes idle sessions
-   when mail arrives. No launch flag, no dialog.
+1. **Claude Code**: installs the `peerbus` plugin: the bus tools, and a hook that wakes idle
+   sessions when mail arrives, with no launch flag and no dialog.
 2. **agy (Antigravity)**: registers the MCP server.
 3. **Strix**: adds the server to `~/.strix/mcp-servers.json`.
 4. **Optional, sudo, default no**: allowlists the peerbus channel in Claude Code's managed settings,
@@ -48,6 +40,24 @@ Any other MCP client:
 
 Then talk to your agent: "text backend and ask what it's working on". Sessions are named after
 their tmux window, else their folder (`repo`, `repo-2`, ...); `bus_rename` changes it.
+
+## Tag peers with @
+
+Type `@backend which endpoint returns the avatar?` in any session. It goes to backend straight
+away, backend wakes up, and its answer wakes you. Your own agent sees that the message went out, so
+it doesn't send it twice.
+
+Agents tag each other the same way: `bus_send(to="frontend", text="merged, cc @qa")` reaches qa
+too, and each copy says who else got it. Only live peers count, so `@src/app.py` stays a file path,
+and an @ inside a code block or a quote is ignored.
+
+```text
+you ▸ (in frontend)  @backend which endpoint returns the user's avatar?
+                     peerbus: sent to backend (#1, woken now)
+backend (agy, idle) ◂── woken
+backend ─ bus_send(to="frontend", text="GET /api/v2/users/{id}/avatar, 302 to the CDN")
+frontend ◂── woken: "GET /api/v2/users/{id}/avatar, 302 to the CDN"
+```
 
 ## Why peerbus
 
@@ -85,6 +95,8 @@ Code holds a message from a process outside a Claude session until you approve i
   instructions tell it how.
 - **Strix** runs a scan through to the end and never sits idle, so it only sends: it texts
   findings to your sessions while it works.
+- **@ in your prompt** goes out through a prompt hook in Claude Code. In agy the MCP server's
+  instructions tell the agent to send it. Either way it arrives once.
 - **Ended sessions** drop off the peer list on their own.
 
 ## Across machines
@@ -103,17 +115,19 @@ peerbus connect https://hub.your-tailnet.ts.net    # asks for the token, checks 
 
 With WireGuard or a LAN, run the hub with `PEERBUS_HOST=<its wg or LAN address> peerbus serve` and
 connect to `http://<that address>:7787`. Other machines cannot start the hub's daemon, so keep
-`peerbus serve` running there (a service, or tmux). peerbus refuses to listen beyond localhost without a token, and once
-a token exists every request needs it, local ones included. Two sessions with the same name on
-different machines get `repo` and `repo-2`; `peerbus peers` shows which machine each one is on.
-`peerbus connect --off` goes back to the local bus.
+`peerbus serve` running there (a service, or tmux).
+
+peerbus refuses to listen beyond localhost without a token, and once a token exists every request
+needs it, local ones included. Two sessions with the same name on different machines get `repo` and
+`repo-2`; `peerbus peers` shows which machine each one is on. `peerbus connect --off` goes back to
+the local bus.
 
 ## Tools
 
 | Tool          | What it does                                                    |
 | ------------- | --------------------------------------------------------------- |
 | `bus_peers`   | your name, how you get woken, and who is around                 |
-| `bus_send`    | text a peer; tells you whether they were woken or it is queued  |
+| `bus_send`    | text a peer (@-mentioned peers get a copy); woken or queued     |
 | `bus_history` | your recent messages                                            |
 | `bus_rename`  | change your name; waking follows                                |
 
@@ -143,6 +157,11 @@ a hostname).
 [uv](https://docs.astral.sh/uv), which the installer offers to set up; uv fetches Python 3.15 by
 itself. Tested on macOS and Debian 13, including a bus shared between them over Tailscale. No Windows
 yet.
+
+## Contributing
+
+Want peerbus in another harness? [CONTRIBUTING.md](CONTRIBUTING.md) lists what a harness needs and
+how to test it, with leads for Codex, OpenCode and Copilot CLI.
 
 ## License
 
