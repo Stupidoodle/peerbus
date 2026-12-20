@@ -82,8 +82,7 @@ def claim(preferred: str = "") -> str:
             return name
         taken, name, n = _taken(pid), base, 2
         while name in taken:
-            suffix = f"-{n}"
-            name, n = base[: 40 - len(suffix)] + suffix, n + 1
+            name, n = detect.suffixed(base, n), n + 1
         if not _write(pid, name, replace=False):
             return current(pid) or name
         return name

@@ -15,6 +15,12 @@ def slug(raw: str) -> str:
     return re.sub(r"[^a-z0-9._-]+", "-", raw.strip().lower()).strip("-.")[:40] or "agent"
 
 
+def suffixed(base: str, n: int) -> str:
+    """`base-n`, cut to fit the 40-char name limit."""
+    suffix = f"-{n}"
+    return base[: 40 - len(suffix)] + suffix
+
+
 def ancestors(depth: int = 8) -> Iterator[tuple[int, str]]:
     """Yield (pid, command line) for the parent, grandparent, ... of this process."""
     pid = os.getppid()
