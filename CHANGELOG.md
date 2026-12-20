@@ -2,6 +2,47 @@
 
 <!-- version list -->
 
+## v0.4.0 (2026-12-20)
+
+### Code Style
+
+- Sorted imports, explicit subprocess checks, deliberate broad catches marked
+  ([`980b240`](https://github.com/Stupidoodle/peerbus/commit/980b240aa0acc7c4cd1455c330ec2979db69d04d))
+
+### Continuous Integration
+
+- Publish to the official MCP registry after PyPI
+  ([`df303a9`](https://github.com/Stupidoodle/peerbus/commit/df303a99ebd7c8bceb67d9e0bc1e40c53e9113b4))
+
+- **registry**: Name the server with the GitHub owner's exact case
+  ([`34eb550`](https://github.com/Stupidoodle/peerbus/commit/34eb550f694136a3554cadf9d07a4b4dde754d45))
+
+### Documentation
+
+- Contributing guide with how to add a harness, AGENTS.md for coding agents
+  ([`e9fbd85`](https://github.com/Stupidoodle/peerbus/commit/e9fbd8576a736a12c72fe91cde741ae69ee3ca90))
+
+- **assets**: GitHub social preview card
+  ([`f2680c2`](https://github.com/Stupidoodle/peerbus/commit/f2680c23b071a721c558d7fbdcbc873763131155))
+
+- **readme**: Demo GIF, @ tags, contributing pointer
+  ([`969817c`](https://github.com/Stupidoodle/peerbus/commit/969817c12376b5f4a7fe70b904382e405429741f))
+
+- **readme**: Strix sends findings, it has no idle state to wake from
+  ([`cd34f9d`](https://github.com/Stupidoodle/peerbus/commit/cd34f9d3ebe512e9e6884840d091ac1c64aa2e09))
+
+### Features
+
+- **daemon**: A message also reaches every live peer it @-mentions
+  ([`fb8a844`](https://github.com/Stupidoodle/peerbus/commit/fb8a844a8afa48937af4a479a251b076b6409b4a))
+
+- **hooks**: Typing @peer in a prompt sends it there at once
+  ([`1dd6f5b`](https://github.com/Stupidoodle/peerbus/commit/1dd6f5b1fc47c23db1f01b203a9a0436029bbed7))
+
+- **mcp**: Instructions written for the harness that runs the server
+  ([`b1e57ad`](https://github.com/Stupidoodle/peerbus/commit/b1e57adbf1c92688173a3c41e24422c238ce4541))
+
+
 ## v0.3.0 (2026-12-20)
 
 ### Documentation
