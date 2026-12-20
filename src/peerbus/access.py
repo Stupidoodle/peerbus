@@ -53,6 +53,7 @@ class Auth:
     allow_from: tuple[str, ...] = ("*",)
     can_rename: bool = True
     token_digest: str = ""
+    since: float = 0.0  # a grant reads only what happened after it was made
 
     @property
     def admin(self) -> bool:
@@ -83,6 +84,7 @@ def from_grant(row: dict[str, Any]) -> Auth:
         allow_from=tuple(row["allow_from"]),
         can_rename=bool(row["can_rename"]),
         token_digest=row["token_sha256"],
+        since=float(row["created_at"]),
     )
 
 

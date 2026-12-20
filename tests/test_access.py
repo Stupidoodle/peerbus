@@ -404,3 +404,12 @@ def test_cc_is_trimmed_for_every_grant_that_claims_the_reader(bus: Bus) -> None:
     bus.call("POST", "/api/v1/send", admin, json={"sender": "lead", "to": "worker-1", "text": "hi @qa"})
     copy = next(m for m in bus.call("GET", "/api/v1/history?name=worker-1", admin).json() if m["text"] == "hi @qa")
     assert copy["cc"] is None
+
+
+def test_a_grant_reads_nothing_from_before_it_existed(bus: Bus) -> None:
+    for n in ("lead", "worker"):
+        bus.call("POST", "/api/v1/join", json={"name": n, "harness": "t"})
+    bus.call("POST", "/api/v1/send", json={"sender": "lead", "to": "worker", "text": "before"})
+    worker = bus.grant("worker", "--allow", "lead")
+    bus.call("POST", "/api/v1/send", bus.admin(), json={"sender": "lead", "to": "worker", "text": "after"})
+    assert [m["text"] for m in bus.call("GET", "/api/v1/history?name=worker", worker).json()] == ["after"]

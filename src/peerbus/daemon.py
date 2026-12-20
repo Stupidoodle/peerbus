@@ -401,7 +401,9 @@ def seen_by(auth: Auth) -> Callable[[list[Row]], list[Row]] | None:
     if auth.admin:
         return None
     ok = access.can_see
-    return lambda rows: [scrub(auth, m) for m in rows if ok(auth, m["sender"]) and ok(auth, m["recipient"])]
+    return lambda rows: [
+        scrub(auth, m) for m in rows if m["created_at"] >= auth.since and ok(auth, m["sender"]) and ok(auth, m["recipient"])
+    ]
 
 
 async def history(request: Request) -> JSONResponse:
