@@ -270,7 +270,7 @@ def _prompt_hook() -> None:
         text = str(json.loads(sys.stdin.read() or "{}").get("prompt") or "")
         if "@" not in text:
             return
-        name = identity.claim()
+        name = identity.current(identity.session_pid()) or _bound_name() or identity.claim()
         sent = client.prompt(name, text)
     except Exception as exc:  # noqa: BLE001  a hook must never stand between the user and their agent
         with contextlib.suppress(OSError), (config.STATE / "hook.log").open("a") as log:
