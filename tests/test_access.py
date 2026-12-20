@@ -384,3 +384,11 @@ def test_an_observer_owns_no_name(scoped: tuple[Bus, str, str]) -> None:
     observer = bus.grant("auditor", "--role", "observer", "--allow", "lead")
     assert names(bus.call("GET", "/api/v1/peers", observer).json()) == {"lead"}
     assert bus.cli("access", "grant", "everyone", "--name", "*", "--allow", "lead").returncode != 0
+
+
+def test_the_first_grant_writes_the_token_file_even_with_a_token_in_the_shell(bus: Bus) -> None:
+    env = {**bus.env, "PEERBUS_TOKEN": "from-the-shell"}
+    cmd = [sys.executable, "-m", "peerbus", "access", "grant", "worker", "--allow", "lead"]
+    r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30, check=False)
+    assert r.returncode == 0, r.stderr
+    assert bus.call("GET", "/api/v1/peers", bus.admin()).status_code == 200

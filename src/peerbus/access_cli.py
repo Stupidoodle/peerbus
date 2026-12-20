@@ -40,7 +40,7 @@ def _lists(a: argparse.Namespace) -> tuple[tuple[str, ...], tuple[str, ...]]:
 
 def _ensure_admin_token() -> None:
     """A grant means nothing while the bus answers without a token, so the first one creates it."""
-    if config.serve_token():
+    if config.TOKEN_FILE.exists():  # not serve_token(): a PEERBUS_TOKEN in this shell says nothing about the daemon
         return
     from peerbus.cli import _write_private  # one writer for secret files
 
