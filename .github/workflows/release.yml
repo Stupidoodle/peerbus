@@ -6,6 +6,11 @@ name: release
 on:
   push:
     branches: [main]
+  workflow_dispatch:  # publish a tag that already exists, e.g. v0.1.0 once the registries are set up
+    inputs:
+      tag:
+        description: "Existing tag to publish to PyPI and npm (vX.Y.Z)"
+        required: true
 concurrency:
   group: release
   cancel-in-progress: false
@@ -27,7 +32,13 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' && git rev-parse -q --verify "refs/tags/$TAG" >/dev/null \
+              || { echo "no such tag: $TAG"; exit 1; }
+            echo "released=true" >> "$GITHUB_OUTPUT"; echo "tag=$TAG" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           before="$(git describe --tags --abbrev=0 2>/dev/null || true)"
