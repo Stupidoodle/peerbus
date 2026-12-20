@@ -55,6 +55,8 @@ def _connect(a: argparse.Namespace) -> None:
         config.HUB_FILE.unlink(missing_ok=True)
         print("using this machine's own bus again")
         return
+    if shadow := [v for v in ("PEERBUS_URL", "PEERBUS_TOKEN") if os.environ.get(v)]:
+        raise client.BusError(f"{' and '.join(shadow)} set in this shell would override the saved hub: unset first")
     if not a.url.startswith(("http://", "https://")):
         raise client.BusError("give the hub's URL, e.g. https://hub.your-tailnet.ts.net")
     token = os.environ.get("PEERBUS_TOKEN") or (
