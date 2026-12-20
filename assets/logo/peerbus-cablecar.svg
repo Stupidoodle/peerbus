@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>peerbus</title>
+  <clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
+  <rect width="512" height="512" rx="112" fill="#101314"/>
+  <path d="M-20 322 532 140" fill="none" stroke="#eeebe4" stroke-width="30" clip-path="url(#tile)"/>
+  <path d="M178 257v52M338 204v52" fill="none" stroke="#eeebe4" stroke-width="18"/>
+  <rect x="124" y="302" width="108" height="92" rx="22" fill="#eeebe4"/>
+  <rect x="284" y="250" width="108" height="92" rx="22" fill="#e8472e"/>
+</svg>

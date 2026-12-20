@@ -33,5 +33,6 @@
       "localhost"
     ]
   },
-  "hooks": "./claude/hooks.json"
+  "hooks": "./claude/hooks.json",
+  "icon": ".claude-plugin/icon.png"
 }
