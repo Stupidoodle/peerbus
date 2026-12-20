@@ -332,3 +332,20 @@ def test_a_listener_survives_a_new_bus_token(bus: Bus) -> None:
     out, _ = listener.communicate(timeout=15)
     assert "new token" in out
 
+
+def test_the_cli_on_a_scoped_machine_defaults_to_its_name(bus: Bus, tmp_path: Path) -> None:
+    """On the other machine, outside any agent session: send and listen pick the grant's name by themselves."""
+    bus.call("POST", "/api/v1/join", json={"name": "lead", "harness": "t"})
+    token = bus.grant("worker", "--allow", "lead")
+    vm = tmp_path / "vm"
+    vm.mkdir()
+    (vm / "hub.json").write_text(json.dumps({"url": bus.url, "token": token}))
+    env = {**bus.env, "PEERBUS_HOME": str(vm), "PEERBUS_HOSTNAME": "vm"}
+    sent = subprocess.run([sys.executable, "-m", "peerbus", "send", "lead", "hi"], env=env, capture_output=True, text=True, check=False)
+    assert sent.returncode == 0, sent.stderr
+    assert bus.call("GET", "/api/v1/history?name=lead", bus.admin()).json()[-1]["sender"] == "worker"
+    listener = subprocess.Popen([sys.executable, "-m", "peerbus", "listen"], env=env, stdout=subprocess.PIPE, text=True)
+    time.sleep(2)
+    bus.call("POST", "/api/v1/send", bus.admin(), json={"sender": "lead", "to": "worker", "text": "back to you"})
+    out, _ = listener.communicate(timeout=15)
+    assert "back to you" in out

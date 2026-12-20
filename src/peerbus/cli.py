@@ -140,8 +140,20 @@ def _leave(a: argparse.Namespace) -> None:
     print(f"{a.name} left the bus")
 
 
+def _bound_name() -> str:
+    """The one name a hub's token for this machine allows, so the CLI works outside a session; '' for the bus token."""
+    if not config.remote():
+        return ""
+    with contextlib.suppress(client.BusError, KeyError):
+        me = client.whoami()
+        if me["role"] != "admin" and not str(me["name"]).endswith("*"):
+            return str(me["name"])
+    return ""
+
+
 def _send(a: argparse.Namespace) -> None:
-    sender = a.sender or os.environ.get("PEERBUS_NAME", "") or identity.current(identity.session_pid())
+    named = a.sender or os.environ.get("PEERBUS_NAME", "")
+    sender = named or _bound_name() or identity.current(identity.session_pid())
     if not sender:
         raise client.BusError("say who you are: --as <your-name> (or set PEERBUS_NAME)")
     r = client.send(sender, a.to, " ".join(a.text))
@@ -158,7 +170,7 @@ def _listen(a: argparse.Namespace) -> None:
     if a.hook:
         _hook_listen()
         return
-    name = a.name or identity.claim()
+    name = a.name or _bound_name() or identity.claim()
     batch = client.wait(name)
     print(envelope.render(name, batch), flush=True)
     client.ack(name, [m["seq"] for m in batch])
