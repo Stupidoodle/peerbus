@@ -313,12 +313,14 @@ def over_limit(sender: str, to: str) -> bool:
     return config.PAIR_LIMIT > 0 and store.pair_count(sender, to, window_start) >= config.PAIR_LIMIT
 
 
-def deliver(sender: str, recipients: list[str], text: str, via: str | None = None) -> list[dict[str, object]]:
+def deliver(
+    sender: str, recipients: list[str], text: str, via: str | None = None, sender_host: str | None = None
+) -> list[dict[str, object]]:
     """Store one copy per recipient and wake each; copies share a group id and name the others in cc,
     trimmed for a scoped recipient to the peers it may know about."""
     group = uuid.uuid4().hex if len(recipients) > 1 else None
     gs = grants()
-    store.ensure(sender)
+    store.ensure(sender, sender_host)
     store.touch(sender)
     sent = []
     for to in recipients:
@@ -352,7 +354,7 @@ async def send(request: Request) -> JSONResponse:
     if over_limit(sender, to):
         raise Rejected(429, f"loop guard: {config.PAIR_LIMIT} messages between {sender} and {to} in 10 min")
     cc = [n for n in live_mentions(text, {sender, to}) if may_reach(auth, gs, sender, n) and not over_limit(sender, n)]
-    first, *copies = deliver(sender, [to, *cc], text)
+    first, *copies = deliver(sender, [to, *cc], text, sender_host=None if auth.admin else auth.host)
     return JSONResponse({**first, "cc": copies})
 
 
@@ -377,7 +379,7 @@ async def prompt(request: Request) -> JSONResponse:
         return JSONResponse({"sent": recent_prompts[key][1]})
     gs = grants()
     recipients = [n for n in live_mentions(text, {sender}) if may_reach(auth, gs, sender, n) and not over_limit(sender, n)]
-    sent = deliver(sender, recipients, text, via="user") if recipients else []
+    sent = deliver(sender, recipients, text, "user", None if auth.admin else auth.host) if recipients else []
     recent_prompts[key] = (now, sent)
     return JSONResponse({"sent": sent})
 
@@ -424,7 +426,7 @@ async def events(request: Request) -> EventSourceResponse:
     if not auth.admin:
         need(auth, "peer")
         bound(auth, name, "listen as")
-    store.ensure(name)
+    store.ensure(name, None if auth.admin else auth.host)
     store.touch(name)
     fetch = lambda after: store.pending(name, after)
     return EventSourceResponse(stream(name, fetch, how, auth, seen_by(auth)), ping=15)

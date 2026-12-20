@@ -78,9 +78,12 @@ class Store:
             (name, harness, now, now, pid, host),
         )
 
-    def ensure(self, name: str) -> None:
+    def ensure(self, name: str, host: str | None = None) -> None:
+        """A row for `name`; a scoped caller's row carries its grant's host, so revoking the grant removes it."""
         now = time.time()
-        self._db.execute("INSERT OR IGNORE INTO peers VALUES (?, 'unknown', ?, ?, NULL, NULL)", (name, now, now))
+        self._db.execute("INSERT OR IGNORE INTO peers VALUES (?, 'unknown', ?, ?, NULL, ?)", (name, now, now, host))
+        if host:
+            self._db.execute("UPDATE peers SET host = ? WHERE name = ? AND host IS NULL", (host, name))
 
     def get(self, name: str) -> Row | None:
         rows = self._rows("SELECT name, harness, last_seen, pid, host FROM peers WHERE name = ?", name)

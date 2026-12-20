@@ -365,3 +365,14 @@ def test_update_with_an_empty_allow_list_shuts_the_grant(scoped: tuple[Bus, str,
     me = bus.call("GET", "/api/v1/whoami", worker).json()
     assert me["allow_to"] == [] and me["allow_from"] == []
     assert names(bus.call("GET", "/api/v1/peers", worker).json()) == {"worker"}
+
+
+def test_a_scoped_listener_that_never_joined_leaves_with_its_grant(bus: Bus) -> None:
+    bus.call("POST", "/api/v1/join", json={"name": "lead", "harness": "t"})
+    worker = bus.grant("worker", "--allow", "lead")
+    _stream(bus, "/api/v1/events?name=worker&mode=listen", worker, seconds=1)
+    admin = bus.admin()
+    row = next(p for p in bus.call("GET", "/api/v1/peers", admin).json() if p["name"] == "worker")
+    assert row["host"].startswith("grant:")
+    assert bus.cli("access", "revoke", "worker").returncode == 0
+    assert "worker" not in names(bus.call("GET", "/api/v1/peers", admin).json())
