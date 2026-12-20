@@ -176,6 +176,21 @@ def test_no_one_else_takes_the_reserved_name(scoped: tuple[Bus, str, str]) -> No
     assert bus.call("POST", "/api/v1/join", admin, json={"name": "worker", "harness": "t"}).json()["name"] == "worker-2"
 
 
+def test_a_session_swaps_from_the_bus_token_to_its_grant(bus: Bus) -> None:
+    """The usual migration: a remote session joined with the shared token, then gets a grant for its name."""
+    bus.call("POST", "/api/v1/join", json={"name": "lead", "harness": "t"})
+    r = bus.call("POST", "/api/v1/join", json={"name": "worker", "harness": "t", "host": "vm", "pid": 7})
+    assert r.json()["name"] == "worker"
+    worker = bus.grant("worker", "--allow", "lead")
+    admin = bus.admin()
+    retry = bus.call("POST", "/api/v1/join", admin, json={"name": "worker", "harness": "t", "host": "vm", "pid": 7})
+    assert retry.json()["name"] == "worker-2"  # the shared token no longer gets the reserved name
+    r = bus.call("POST", "/api/v1/join", worker, json={"name": "repo", "harness": "t", "host": "vm", "pid": 8})
+    assert r.status_code == 200 and r.json()["name"] == "worker"
+    row = next(p for p in bus.call("GET", "/api/v1/peers", admin).json() if p["name"] == "worker")
+    assert row["host"].startswith("grant:")
+
+
 def test_mail_from_before_the_grant_stays_hidden(bus: Bus) -> None:
     bus.call("POST", "/api/v1/join", json={"name": "lead", "harness": "t"})
     bus.call("POST", "/api/v1/send", json={"sender": "personal", "to": "worker", "text": "old secret"})
@@ -190,8 +205,7 @@ def _stream(bus: Bus, path: str, token: str, seconds: float) -> list[str]:
     lines: list[str] = []
     try:
         with httpx.stream("GET", bus.url + path, headers={"Authorization": f"Bearer {token}"}, timeout=seconds) as r:
-            for line in r.iter_lines():
-                lines.append(line)
+            lines.extend(r.iter_lines())
     except httpx.TimeoutException:
         pass
     return lines
@@ -249,7 +263,7 @@ def test_expired_grant_stops_working(scoped: tuple[Bus, str, str]) -> None:
 
 
 def test_sender_and_observer_roles(scoped: tuple[Bus, str, str]) -> None:
-    bus, admin, _ = scoped
+    bus, _, _ = scoped
     sender = bus.grant("ci", "--role", "sender", "--allow", "lead")
     assert bus.call("GET", "/api/v1/whoami", sender).json()["role"] == "sender"
     assert bus.call("GET", "/api/v1/peers", sender).status_code == 403

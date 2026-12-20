@@ -225,10 +225,8 @@ async def join(request: Request) -> JSONResponse:
     else:  # the grant decides the name and the host; what the body says about either is ignored
         need(auth, "peer")
         pid, host, gid = None, auth.host, auth.grant_id
-        if auth.exact:
+        if auth.exact:  # the grant reserves this name: it takes it over from whoever held it before the grant
             name = auth.name_pattern
-            if held_by_other(name, host, pid, gid):
-                raise Rejected(409, f"{name!r} is held by another live session: rename that one first")
         else:
             asked = valid_name(body.get("name"))
             name = free_name(asked if access.owns(auth, asked) else auth.name_pattern[:-1] + "1", host, pid, gid)
