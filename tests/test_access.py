@@ -278,12 +278,18 @@ def test_sender_and_observer_roles(scoped: tuple[Bus, str, str]) -> None:
 def test_prefix_grant_names_several_sessions(bus: Bus) -> None:
     bus.call("POST", "/api/v1/join", json={"name": "lead", "harness": "t"})
     pool = bus.grant("pool", "--name", "worker-*", "--allow", "lead", "--can-rename")
-    first = bus.call("POST", "/api/v1/join", pool, json={"name": "repo", "harness": "t"}).json()["name"]
-    assert first == "worker-1"
-    r = bus.call("POST", "/api/v1/rename", pool, json={"old": "worker-1", "new": "worker-9", "harness": "t"})
+
+    def join(pid: int, name: str = "repo") -> str:
+        return str(bus.call("POST", "/api/v1/join", pool, json={"name": name, "harness": "t", "pid": pid}).json()["name"])
+
+    assert (join(101), join(102), join(101)) == ("worker-1", "worker-2", "worker-1")  # two sessions, then the first again
+    assert join(103, "worker-api") == "worker-api"
+    r = bus.call("POST", "/api/v1/rename", pool, json={"old": "worker-1", "new": "worker-9", "harness": "t", "pid": 101})
     assert r.json()["name"] == "worker-9"
-    r = bus.call("POST", "/api/v1/rename", pool, json={"old": "worker-9", "new": "other", "harness": "t"})
+    r = bus.call("POST", "/api/v1/rename", pool, json={"old": "worker-9", "new": "other", "harness": "t", "pid": 101})
     assert r.status_code == 403
+    bus.call("POST", "/api/v1/leave", pool, json={"name": "worker-2", "pid": 101})  # not its own: stays
+    assert "worker-2" in names(bus.call("GET", "/api/v1/peers", bus.admin()).json())
 
 
 def test_a_tunnel_on_this_port_counts_as_remote(tmp_path: Path) -> None:
@@ -325,3 +331,4 @@ def test_a_listener_survives_a_new_bus_token(bus: Bus) -> None:
     assert r.status_code == 200
     out, _ = listener.communicate(timeout=15)
     assert "new token" in out
+

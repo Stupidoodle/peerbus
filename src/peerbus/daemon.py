@@ -222,14 +222,18 @@ async def join(request: Request) -> JSONResponse:
     if auth.admin:
         pid, host = pid_of(body), host_of(body)
         name = free_name(valid_name(body.get("name")), host, pid)
-    else:  # the grant decides the name and the host; what the body says about either is ignored
+    else:  # the grant decides the name and the host; the body's pid only tells the grant's own sessions apart
         need(auth, "peer")
-        pid, host, gid = None, auth.host, auth.grant_id
+        pid, host, gid = pid_of(body), auth.host, auth.grant_id
+        asked = valid_name(body.get("name"))
         if auth.exact:  # the grant reserves this name: it takes it over from whoever held it before the grant
             name = auth.name_pattern
+        elif access.owns(auth, asked) and not held_by_other(asked, host, pid, gid):
+            name = asked
         else:
-            asked = valid_name(body.get("name"))
-            name = free_name(asked if access.owns(auth, asked) else auth.name_pattern[:-1] + "1", host, pid, gid)
+            prefix, n = auth.name_pattern[:-1], 1
+            while held_by_other(name := f"{prefix}{n}", host, pid, gid):
+                n += 1
     store.join(name, harness, pid, host)
     return JSONResponse({"name": name, "peers": visible_peers(auth)})
 
@@ -246,7 +250,7 @@ async def rename(request: Request) -> JSONResponse:
             raise Rejected(403, "this token cannot rename")
         bound(auth, old, "rename")
         bound(auth, valid_name(body.get("new")), "take the name")
-        pid, host, gid = None, auth.host, auth.grant_id
+        pid, host, gid = pid_of(body), auth.host, auth.grant_id
     if held_by_other(old, host, pid, gid):  # not ours to move: join under the new name, leave `old` and its mail alone
         new = free_name(valid_name(body.get("new")), host, pid, gid)
         store.join(new, harness, pid, host)
@@ -264,7 +268,8 @@ async def leave(request: Request) -> JSONResponse:
     if not auth.admin:
         need(auth, "peer")
         bound(auth, name, "remove")
-        store.leave(name)
+        if not (pid and held_by_other(name, auth.host, pid, auth.grant_id)):  # a session takes only its own name off
+            store.leave(name)
     elif not (pid and held_by_other(name, host_of(body), pid)):  # a session leaving only takes its own name off
         store.leave(name)
     return JSONResponse({"ok": True})
