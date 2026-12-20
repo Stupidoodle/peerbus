@@ -1,6 +1,7 @@
 """Bus daemon: JSON API, one SSE wake stream per listening peer, and a tail stream of all traffic."""
 
 import asyncio
+import hmac
 import json
 import os
 import re
@@ -19,12 +20,14 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from peerbus import config
+from peerbus import config, detect
 from peerbus.store import Row, Store
 
 ALL = "*"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,39}$")
-LOCAL_HOSTS = {config.HOST, "127.0.0.1", "localhost", "[::1]", "::1"}
+HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+LOCAL_HOSTS = {config.HOST, "[::1]", *config.LOOPBACK}
+REMOTE_TTL_S = 3600  # a peer on another machine whose pid we cannot check counts as gone after an hour unheard
 
 store: Store  # opened by serve(), so importing this module touches no files
 waiters: defaultdict[str, set[asyncio.Event]] = defaultdict(set)
@@ -75,12 +78,44 @@ def valid_name(raw: object) -> str:
     return name
 
 
+def host_of(body: dict[str, object]) -> str | None:
+    raw = str(body.get("host") or "")
+    return raw if HOST_RE.match(raw) else None
+
+
+def active(p: Row) -> bool:
+    """Listening, or its session still runs: checked by pid on this machine, by last contact on others."""
+    if listening(p["name"]):
+        return True
+    if (p["host"] or config.HOSTNAME) == config.HOSTNAME:
+        return alive(p["pid"])
+    return p["last_seen"] > time.time() - REMOTE_TTL_S
+
+
+def held_by_other(name: str, host: str | None, pid: int | None) -> bool:
+    """Another live session owns `name`: one on another machine, or another session on this one."""
+    row = store.get(name)
+    if not row or not row["host"] or not active(row):
+        return False  # free, ended, or a sender-only row nobody owns
+    if host and row["host"] != host:
+        return True
+    return bool(pid and row["pid"] and row["pid"] != pid)
+
+
+def free_name(name: str, host: str | None, pid: int | None) -> str:
+    """`name`, or the first `name-N` no other live session holds; the caller adopts what it gets."""
+    base, n = name, 2
+    while held_by_other(name, host, pid):
+        name, n = detect.suffixed(base, n), n + 1
+    return name
+
+
 def peers() -> list[Row]:
     """Peers whose session is still running (or who are listening); ended sessions drop off."""
     rows = []
     for p in store.peers():
-        pid = p.pop("pid")
-        if listening(p["name"]) or alive(pid):
+        if active(p):
+            p.pop("pid")
             rows.append({**p, "listening": listening(p["name"]), "mode": mode(p["name"])})
     return rows
 
@@ -107,15 +142,18 @@ async def stream(key: str, fetch: Callable[[int], list[Row]], how: str = "") -> 
 
 async def join(request: Request) -> JSONResponse:
     body = await request.json()
-    name = valid_name(body.get("name"))
-    store.join(name, str(body.get("harness") or "unknown")[:40], pid_of(body))
+    pid, host = pid_of(body), host_of(body)
+    name = free_name(valid_name(body.get("name")), host, pid)
+    store.join(name, str(body.get("harness") or "unknown")[:40], pid, host)
     return JSONResponse({"name": name, "peers": peers()})
 
 
 async def rename(request: Request) -> JSONResponse:
     body = await request.json()
-    old, new = valid_name(body.get("old")), valid_name(body.get("new"))
-    store.rename(old, new, str(body.get("harness") or "unknown")[:40], pid_of(body))
+    pid, host = pid_of(body), host_of(body)
+    old = valid_name(body.get("old"))
+    new = old if valid_name(body.get("new")) == old else free_name(valid_name(body.get("new")), host, pid)
+    store.rename(old, new, str(body.get("harness") or "unknown")[:40], pid, host)
     notify(new)
     return JSONResponse({"name": new, "peers": peers()})
 
@@ -179,11 +217,13 @@ def _hostname(netloc: str) -> str:
     return netloc.rsplit(":", 1)[0] if netloc.count(":") == 1 else netloc
 
 
-class LocalOnly:
-    """Raw ASGI guard (no buffering, safe for SSE): local Host only, and no writes from other websites.
+class Guard:
+    """Raw ASGI guard (no buffering, safe for SSE).
 
-    The Host check stops DNS rebinding; refusing cross-site POSTs stops a web page from typing into
-    agents. Browser GETs pass, so the API (and a future web UI) can be opened in a tab.
+    With a token (`peerbus token`), every request must carry it, local ones too: `tailscale serve`
+    proxies from 127.0.0.1, so the peer address proves nothing. Without one, only a local Host is
+    served, which stops DNS rebinding. Either way, writes from other websites are refused, so a web
+    page cannot type into agents; browser GETs pass, so the API can be opened in a tab.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -192,14 +232,26 @@ class LocalOnly:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             h = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
+            if token := config.serve_token():
+                given = h.get("authorization", "").removeprefix("Bearer ").strip()
+                if not hmac.compare_digest(given.encode(), token.encode()):
+                    await self._refuse(scope, receive, send, 401, "this bus needs its token: peerbus connect URL TOKEN")
+                    return
+            elif _hostname(h.get("host", "")) not in LOCAL_HOSTS:
+                await self._refuse(scope, receive, send, 403, "local clients only (set a token to serve others)")
+                return
             origin = h.get("origin")
             foreign = h.get("sec-fetch-site") in ("cross-site", "same-site") or bool(
                 origin and _hostname(urlsplit(origin).netloc) not in LOCAL_HOSTS
             )
-            if _hostname(h.get("host", "")) not in LOCAL_HOSTS or (scope["method"] != "GET" and foreign):
-                await JSONResponse({"error": "local clients only"}, status_code=403)(scope, receive, send)
+            if scope["method"] != "GET" and foreign:
+                await self._refuse(scope, receive, send, 403, "no writes from websites")
                 return
         await self.app(scope, receive, send)
+
+    @staticmethod
+    async def _refuse(scope: Scope, receive: Receive, send: Send, status: int, error: str) -> None:
+        await JSONResponse({"error": error}, status_code=status)(scope, receive, send)
 
 
 async def on_rejected(_: Request, exc: Exception) -> JSONResponse:
@@ -219,12 +271,14 @@ app = Starlette(
         Route("/api/v1/events", events),
         Route("/api/v1/tail", tail),
     ],
-    middleware=[Middleware(LocalOnly)],
+    middleware=[Middleware(Guard)],
     exception_handlers={Rejected: on_rejected},
 )
 
 
 def serve() -> None:
     global store
+    if config.HOST not in config.LOOPBACK and not config.serve_token():
+        raise SystemExit(f"peerbus: refusing to listen on {config.HOST} without a token; run `peerbus token` first")
     store = Store(config.DB_PATH)
     uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="info")

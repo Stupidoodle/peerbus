@@ -4,22 +4,61 @@ import json
 import os
 import shlex
 import shutil
+import socket
 from importlib import metadata
 from pathlib import Path
+from urllib.parse import urlsplit
 
 PACKAGE = "peerbus"
 HOST = os.environ.get("PEERBUS_HOST", "127.0.0.1")
 PORT = int(os.environ.get("PEERBUS_PORT", "7787"))
-URL = os.environ.get("PEERBUS_URL", f"http://{HOST}:{PORT}")
 STATE = Path(
     os.environ.get("PEERBUS_HOME") or Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / PACKAGE
 )
 DB_PATH = Path(os.environ.get("PEERBUS_DB", STATE / "bus.db"))
+TOKEN_FILE = STATE / "token"  # on the hub: the token every client must send (`peerbus token`)
+HUB_FILE = STATE / "hub.json"  # on other machines: which hub to use and its token (`peerbus connect`)
+HOSTNAME = os.environ.get("PEERBUS_HOSTNAME") or socket.gethostname().split(".")[0]  # two Macs named alike: set it
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+LOCAL_URL = f"http://{HOST}:{PORT}"
 CHECKOUT = Path(__file__).resolve().parents[2]  # the repo root when running from a clone or the Claude plugin
 
 MAX_TEXT = 256_000
 PAIR_LIMIT = int(os.environ.get("PEERBUS_PAIR_LIMIT", "100"))  # 0 turns the loop guard off
 PAIR_WINDOW_S = 600
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def _hub() -> dict[str, str]:
+    try:
+        return dict(json.loads(_read(HUB_FILE) or "{}"))
+    except ValueError:
+        return {}
+
+
+# Read on every call, not at import: `peerbus token` and `peerbus connect` reach running sessions and the daemon.
+def url() -> str:
+    return os.environ.get("PEERBUS_URL") or _hub().get("url") or LOCAL_URL
+
+
+def remote() -> bool:
+    """True when the bus lives on another machine: never start a local daemon for it."""
+    return url() != LOCAL_URL and (urlsplit(url()).hostname or "") not in LOOPBACK
+
+
+def serve_token() -> str:
+    """The token this machine's daemon demands; empty means local clients only, no token."""
+    return os.environ.get("PEERBUS_TOKEN") or _read(TOKEN_FILE)
+
+
+def client_token() -> str:
+    return os.environ.get("PEERBUS_TOKEN") or _hub().get("token", "") or _read(TOKEN_FILE)
 
 
 def _source() -> str:
@@ -45,3 +84,5 @@ def launcher() -> list[str]:
 
 
 CLI = shlex.join(launcher())
+
+URL = os.environ.get("PEERBUS_URL") or LOCAL_URL  # until the client reads url()
