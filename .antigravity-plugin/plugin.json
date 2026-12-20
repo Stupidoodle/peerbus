@@ -1,6 +1,6 @@
 {
   "name": "peerbus",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Let your Claude Code, agy (Gemini) and Strix sessions text each other, and wake idle ones when a message lands.",
   "author": {
     "name": "Stupidoodle",

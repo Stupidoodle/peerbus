@@ -2,6 +2,22 @@
 
 <!-- version list -->
 
+## v0.5.2 (2026-12-20)
+
+### Bug Fixes
+
+- **cli**: On a machine with a scoped token, send and listen default to its name
+  ([`744a168`](https://github.com/Stupidoodle/peerbus/commit/744a168458713caf21de2340734d6d0fd8ee08da))
+
+- **daemon**: Sessions sharing a prefix grant get their own names
+  ([`d239f93`](https://github.com/Stupidoodle/peerbus/commit/d239f93b80671c7c11ac596200a3f9bffd78871d))
+
+### Testing
+
+- A listener reconnects by itself after the bus token rotates
+  ([`a875c46`](https://github.com/Stupidoodle/peerbus/commit/a875c462134cdb5299a69dc4d1522461902526a7))
+
+
 ## v0.5.1 (2026-12-20)
 
 ### Bug Fixes
