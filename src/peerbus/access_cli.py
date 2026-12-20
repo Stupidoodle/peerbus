@@ -92,6 +92,9 @@ def grant(a: argparse.Namespace) -> None:
     if a.role in access.OWNING_ROLES and pattern == "*":
         raise client.BusError("a grant that owns every name is the bus token: use `peerbus token` for that")
     _ensure_admin_token()
+    from peerbus.cli import require_enforcing
+
+    require_enforcing(grants=True)
     token, grant_id = access.new_token(), f"g_{secrets.token_hex(4)}"
     store.add_grant({
         "grant_id": grant_id, "label": label, "token_sha256": access.digest(token), "role": a.role,

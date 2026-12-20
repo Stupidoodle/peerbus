@@ -421,3 +421,34 @@ def test_history_limit_is_checked(scoped: tuple[Bus, str, str]) -> None:
     for text in ("one", "two"):
         bus.call("POST", "/api/v1/send", admin, json={"sender": "personal", "to": "lead", "text": text})
     assert len(bus.call("GET", "/api/v1/history?name=lead&limit=0", admin).json()) == 1  # clamped to 1..500
+
+
+def test_no_secret_for_a_daemon_that_would_ignore_it(tmp_path: Path) -> None:
+    """An old daemon answers without a token: token and grant refuse instead of printing a secret."""
+    import http.server
+
+    class Old(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = b"[]"
+            self.send_response(200)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Old)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    env = {**os.environ, "PEERBUS_HOME": str(tmp_path), "PEERBUS_PORT": str(server.server_address[1])}
+    env.pop("PEERBUS_URL", None)
+    try:
+        for args in (["token"], ["access", "grant", "worker", "--allow", "lead"]):
+            r = subprocess.run(
+                [sys.executable, "-m", "peerbus", *args], env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=30, check=False,
+            )
+            assert r.returncode != 0 and not r.stdout.strip(), (args, r.stdout, r.stderr)
+            assert "restart" in r.stderr
+    finally:
+        server.shutdown()

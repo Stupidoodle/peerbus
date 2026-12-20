@@ -94,14 +94,24 @@ def _write_private(path: Path, text: str) -> None:
 def _token(a: argparse.Namespace) -> None:
     if a.new or not config.TOKEN_FILE.exists():
         _write_private(config.TOKEN_FILE, secrets.token_urlsafe(32))
+    require_enforcing(grants=False)
     print(config.TOKEN_FILE.read_text().strip())
     print(f"on your other machines: {config.CLI} connect <this bus's URL>, then paste the token", file=sys.stderr)
-    if not config.remote() and client.open_without_token():
-        print(
-            f"warning: the running bus answers without a token: it is older than token auth. "
-            f"Restart it before you rely on the token: {config.CLI} restart",
-            file=sys.stderr,
-        )
+
+
+def require_enforcing(grants: bool) -> None:
+    """Hand out no secret the running daemon would ignore: offer a restart in a terminal, else refuse."""
+    if config.remote() or (theirs := client.daemon_version()) is None:
+        return  # another machine's bus, or none running: the next daemon starts from this code
+    if not client.open_without_token() and not (grants and _older(theirs, "0.5.0")):
+        return
+    what = f"the running bus daemon (peerbus {theirs or 'older than 0.5'}) cannot enforce this"
+    if sys.stdin.isatty() and sys.stderr.isatty():
+        print(f"{what}. Restart it now? [Y/n] ", end="", file=sys.stderr, flush=True)
+        if sys.stdin.readline().strip().lower() in ("", "y", "yes"):
+            _restart(argparse.Namespace())
+            return
+    raise client.BusError(f"{what} yet: run {config.CLI} restart first")
 
 
 def _connect(a: argparse.Namespace) -> None:
