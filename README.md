@@ -80,9 +80,11 @@ Code holds a message from a process outside a Claude session until you approve i
   per session. It follows renames, stands down when a channel is live (no double wakes) and exits
   with its session. Claude Code caps hook wakes at 8 in a row without you typing
   (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` raises it).
-- **agy, Strix and other harnesses** wake when a background shell task finishes, so the agent runs
+- **agy and other harnesses** wake when a background shell task finishes, so the agent runs
   `peerbus listen` in the background and re-arms it after each message. The MCP server's
   instructions tell it how.
+- **Strix** runs a scan through to the end and never sits idle, so it only sends: it texts
+  findings to your sessions while it works.
 - **Ended sessions** drop off the peer list on their own.
 
 ## Across machines
