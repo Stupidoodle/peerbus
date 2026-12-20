@@ -2,6 +2,22 @@
 
 <!-- version list -->
 
+## v0.3.0 (2026-12-20)
+
+### Documentation
+
+- **readme**: Setup offers the tool permission
+  ([`7c6ef95`](https://github.com/Stupidoodle/peerbus/commit/7c6ef959571cf672ced903d1c230cfcac550a012))
+
+### Features
+
+- **plugin**: Cablecar icon for Claude Code and agy
+  ([`6d0c978`](https://github.com/Stupidoodle/peerbus/commit/6d0c9788585b6bea4daa2221fa6d8a4a82aac958))
+
+- **setup**: Offer to let the peerbus tools run without a permission question
+  ([`7754092`](https://github.com/Stupidoodle/peerbus/commit/77540921c7ffa71c4a8d2bcb286cb75b7eb6c7aa))
+
+
 ## v0.2.0 (2026-12-20)
 
 ### Bug Fixes
