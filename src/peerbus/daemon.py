@@ -1,6 +1,7 @@
 """Bus daemon: JSON API, one SSE wake stream per listening peer, and a tail stream of all traffic."""
 
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import json
@@ -21,7 +22,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from peerbus import config, detect
+from peerbus import access, config, detect
+from peerbus.access import Auth
 from peerbus.mentions import mentions
 from peerbus.store import Row, Store
 
@@ -37,6 +39,9 @@ modes: dict[asyncio.Event, str] = {}  # how each stream wakes its agent: channel
 MODES = ("channel", "hook", "listen")
 PROMPT_REPEAT_S = 5  # a harness that fires its prompt hook twice for one prompt still sends once
 recent_prompts: dict[tuple[str, str], tuple[float, list[dict[str, object]]]] = {}
+ADMIN_LOCAL = Auth("admin")  # no token and no grants on this bus: local clients act as anyone, as before
+RECHECK_S = 5  # an open stream re-checks its token this often, so a revoked or rotated one stops within seconds
+by_grant: defaultdict[str, set[asyncio.Event]] = defaultdict(set)  # open streams per grant, to end them on revoke
 
 
 class Rejected(Exception):
@@ -89,15 +94,30 @@ def host_of(body: dict[str, object]) -> str | None:
 
 def active(p: Row) -> bool:
     """Listening, or its session still runs: checked by pid on this machine, by last contact on others."""
+    host = p["host"] or config.HOSTNAME
+    if host.startswith("grant:") and not grant_live(host.removeprefix("grant:")):
+        return False
     if listening(p["name"]):
         return True
-    if (p["host"] or config.HOSTNAME) == config.HOSTNAME:
+    if host == config.HOSTNAME:
         return alive(p["pid"])
     return p["last_seen"] > time.time() - REMOTE_TTL_S
 
 
-def held_by_other(name: str, host: str | None, pid: int | None) -> bool:
-    """Another live session owns `name`: one on another machine, or another session on this one."""
+def grants() -> list[Auth]:
+    return [access.from_grant(r) for r in store.live_grants(time.time())]
+
+
+def grant_live(grant_id: str) -> bool:
+    row = store.grant(grant_id=grant_id)
+    return bool(row) and access.live(row)
+
+
+def held_by_other(name: str, host: str | None, pid: int | None, grant_id: str | None = None) -> bool:
+    """Another live session owns `name`: one on another machine, another session on this one, or a grant
+    that reserves it."""
+    if (g := access.reserved_by(grants(), name)) and g.grant_id != grant_id:
+        return True
     row = store.get(name)
     if not row or not row["host"] or not active(row):
         return False  # free, ended, or a sender-only row nobody owns
@@ -106,12 +126,39 @@ def held_by_other(name: str, host: str | None, pid: int | None) -> bool:
     return row["pid"] != pid  # same machine: a session (or a shell join, pid None) owns its name
 
 
-def free_name(name: str, host: str | None, pid: int | None) -> str:
+def free_name(name: str, host: str | None, pid: int | None, grant_id: str | None = None) -> str:
     """`name`, or the first `name-N` no other live session holds; the caller adopts what it gets."""
     base, n = name, 2
-    while held_by_other(name, host, pid):
+    while held_by_other(name, host, pid, grant_id):
         name, n = detect.suffixed(base, n), n + 1
     return name
+
+
+def need(auth: Auth, *roles: str) -> None:
+    if not auth.admin and auth.role not in roles:
+        raise Rejected(403, f"a {auth.role} token cannot do this")
+
+
+def bound(auth: Auth, name: str, verb: str) -> None:
+    if not access.owns(auth, name):
+        raise Rejected(403, f"this token is bound to {auth.name_pattern!r}: it cannot {verb} {name!r}")
+
+
+def visible_peers(auth: Auth) -> list[Row]:
+    """The peers this token may know about; a scoped caller learns no other machine's name."""
+    if auth.admin:
+        return peers()
+    return [p if p["host"] == auth.host else {**p, "host": None} for p in peers() if access.can_see(auth, p["name"])]
+
+
+def scrub(auth: Auth, m: Row) -> Row:
+    """A message as a scoped caller may read it: cc trimmed to peers it can see, no group to count."""
+    others = [o for o in json.loads(m["cc"] or "[]") if access.can_see(auth, o)]
+    return {**m, "cc": json.dumps(others) if others else None, "group_id": None}
+
+
+def may_reach(auth: Auth, gs: list[Auth], sender: str, to: str) -> bool:
+    return access.can_send_to(auth, to) and access.accepts(gs, to, sender)
 
 
 def peers() -> list[Row]:
@@ -124,60 +171,133 @@ def peers() -> list[Row]:
     return rows
 
 
-async def stream(key: str, fetch: Callable[[int], list[Row]], how: str = "") -> AsyncIterator[dict[str, str]]:
+def still_valid(auth: Auth) -> bool:
+    """The token a stream was opened with still opens it: not revoked, expired or rotated."""
+    if auth.grant_id:
+        row = store.grant(grant_id=auth.grant_id)
+        return bool(row) and access.live(row) and row["token_sha256"] == auth.token_digest
+    token = config.serve_token()
+    if auth.token_digest:
+        return bool(token) and hmac.compare_digest(access.digest(token), auth.token_digest)
+    return not token and not store.live_grants(time.time())
+
+
+async def stream(
+    key: str,
+    fetch: Callable[[int], list[Row]],
+    how: str = "",
+    auth: Auth = ADMIN_LOCAL,
+    view: Callable[[list[Row]], list[Row]] | None = None,
+) -> AsyncIterator[dict[str, str]]:
     event = asyncio.Event()
     waiters[key].add(event)
+    if auth.grant_id:
+        by_grant[auth.grant_id].add(event)
     if how:
         modes[event] = how
     after = 0
     try:
-        while True:
+        while still_valid(auth):
             event.clear()
             batch = fetch(after)
             if batch:
                 after = batch[-1]["seq"]
-                yield {"event": "messages", "id": str(after), "data": json.dumps(batch)}
+                if shown := (view(batch) if view else batch):
+                    yield {"event": "messages", "id": str(after), "data": json.dumps(shown)}
                 continue
-            await event.wait()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(event.wait(), RECHECK_S)
     finally:
         waiters[key].discard(event)
+        by_grant[auth.grant_id or ""].discard(event)
         modes.pop(event, None)
         if key != ALL:
             store.touch(key)  # the TTL for peers on other machines counts from here, not from when they connected
 
 
 async def join(request: Request) -> JSONResponse:
+    auth: Auth = request.state.auth
     body = await request.json()
-    pid, host = pid_of(body), host_of(body)
-    name = free_name(valid_name(body.get("name")), host, pid)
-    store.join(name, str(body.get("harness") or "unknown")[:40], pid, host)
-    return JSONResponse({"name": name, "peers": peers()})
+    harness = str(body.get("harness") or "unknown")[:40]
+    if auth.admin:
+        pid, host = pid_of(body), host_of(body)
+        name = free_name(valid_name(body.get("name")), host, pid)
+    else:  # the grant decides the name and the host; what the body says about either is ignored
+        need(auth, "peer")
+        pid, host, gid = None, auth.host, auth.grant_id
+        if auth.exact:
+            name = auth.name_pattern
+            if held_by_other(name, host, pid, gid):
+                raise Rejected(409, f"{name!r} is held by another live session: rename that one first")
+        else:
+            asked = valid_name(body.get("name"))
+            name = free_name(asked if access.owns(auth, asked) else auth.name_pattern[:-1] + "1", host, pid, gid)
+    store.join(name, harness, pid, host)
+    return JSONResponse({"name": name, "peers": visible_peers(auth)})
 
 
 async def rename(request: Request) -> JSONResponse:
+    auth: Auth = request.state.auth
     body = await request.json()
-    pid, host = pid_of(body), host_of(body)
     old, harness = valid_name(body.get("old")), str(body.get("harness") or "unknown")[:40]
-    if held_by_other(old, host, pid):  # not ours to move: join under the new name, leave `old` and its mail alone
-        new = free_name(valid_name(body.get("new")), host, pid)
+    if auth.admin:
+        pid, host, gid = pid_of(body), host_of(body), None
+    else:
+        need(auth, "peer")
+        if not auth.can_rename:
+            raise Rejected(403, "this token cannot rename")
+        bound(auth, old, "rename")
+        bound(auth, valid_name(body.get("new")), "take the name")
+        pid, host, gid = None, auth.host, auth.grant_id
+    if held_by_other(old, host, pid, gid):  # not ours to move: join under the new name, leave `old` and its mail alone
+        new = free_name(valid_name(body.get("new")), host, pid, gid)
         store.join(new, harness, pid, host)
     else:
-        new = old if valid_name(body.get("new")) == old else free_name(valid_name(body.get("new")), host, pid)
+        new = old if valid_name(body.get("new")) == old else free_name(valid_name(body.get("new")), host, pid, gid)
         store.rename(old, new, harness, pid, host)
     notify(new)
-    return JSONResponse({"name": new, "peers": peers()})
+    return JSONResponse({"name": new, "peers": visible_peers(auth)})
 
 
 async def leave(request: Request) -> JSONResponse:
+    auth: Auth = request.state.auth
     body = await request.json()
     name, pid = valid_name(body.get("name")), pid_of(body)
-    if not (pid and held_by_other(name, host_of(body), pid)):  # a session leaving only takes its own name off
+    if not auth.admin:
+        need(auth, "peer")
+        bound(auth, name, "remove")
+        store.leave(name)
+    elif not (pid and held_by_other(name, host_of(body), pid)):  # a session leaving only takes its own name off
         store.leave(name)
     return JSONResponse({"ok": True})
 
 
-async def list_peers(_: Request) -> JSONResponse:
-    return JSONResponse(peers())
+async def list_peers(request: Request) -> JSONResponse:
+    auth: Auth = request.state.auth
+    need(auth, "peer", "observer")
+    return JSONResponse(visible_peers(auth))
+
+
+async def whoami(request: Request) -> JSONResponse:
+    """What this request's token may do; how `peerbus connect` checks a token of any role."""
+    a: Auth = request.state.auth
+    me = {"role": a.role, "label": a.label, "name": a.name_pattern, "allow_to": list(a.allow_to),
+          "allow_from": list(a.allow_from), "version": config.VERSION}
+    return JSONResponse(me | ({"pid": os.getpid()} if a.admin else {}))
+
+
+async def kick(request: Request) -> JSONResponse:
+    """`peerbus access` changed a grant: end its open streams now; a revoked grant's sessions leave."""
+    auth: Auth = request.state.auth
+    if not auth.admin:
+        raise Rejected(403, "managing grants needs the admin token")
+    gid = str((await request.json()).get("grant_id") or "")
+    for event in list(by_grant.get(gid, ())):
+        event.set()
+    if not grant_live(gid):
+        for name in store.peers_on(f"grant:{gid}"):
+            store.leave(name)
+    return JSONResponse({"ok": True})
 
 
 def live_mentions(text: str, exclude: set[str]) -> list[str]:
@@ -191,13 +311,17 @@ def over_limit(sender: str, to: str) -> bool:
 
 
 def deliver(sender: str, recipients: list[str], text: str, via: str | None = None) -> list[dict[str, object]]:
-    """Store one copy per recipient and wake each; copies share a group id and name the others in cc."""
+    """Store one copy per recipient and wake each; copies share a group id and name the others in cc,
+    trimmed for a scoped recipient to the peers it may know about."""
     group = uuid.uuid4().hex if len(recipients) > 1 else None
+    gs = grants()
     store.ensure(sender)
     store.touch(sender)
     sent = []
     for to in recipients:
         others = [r for r in recipients if r != to]
+        if reader := access.viewer(gs, to):
+            others = [o for o in others if access.can_see(reader, o)]
         seq = store.add(sender, to, text, group, json.dumps(others) if others else None, via)
         notify(to)
         sent.append({"seq": seq, "to": to, "listening": listening(to)})
@@ -206,15 +330,25 @@ def deliver(sender: str, recipients: list[str], text: str, via: str | None = Non
 
 async def send(request: Request) -> JSONResponse:
     """Text `to`; every live peer @-mentioned in the text gets a copy too (each counts toward the loop guard)."""
+    auth: Auth = request.state.auth
     body = await request.json()
     sender, to, text = valid_name(body.get("sender")), valid_name(body.get("to")), str(body.get("text") or "")
     if not text.strip() or len(text) > config.MAX_TEXT:
         raise Rejected(400, f"text must be 1-{config.MAX_TEXT} chars")
-    if not store.has(to):
+    gs = grants()
+    if not auth.admin:  # a peer it may not reach looks exactly like one that does not exist
+        need(auth, *access.OWNING_ROLES)
+        bound(auth, sender, "send as")
+        if not (may_reach(auth, gs, sender, to) and store.has(to)):
+            raise Rejected(404, f"no peer named {to!r}; peers: {[p['name'] for p in visible_peers(auth)]}")
+    elif not store.has(to):
         raise Rejected(404, f"no peer named {to!r}; peers: {[p['name'] for p in peers()]}")
+    elif not access.accepts(gs, to, sender):
+        allowed = sorted({p for g in access.owners(gs, to) for p in (g.name_pattern, *g.allow_from)})
+        raise Rejected(403, f"{to!r} only takes messages from: {', '.join(allowed)}")
     if over_limit(sender, to):
         raise Rejected(429, f"loop guard: {config.PAIR_LIMIT} messages between {sender} and {to} in 10 min")
-    cc = [n for n in live_mentions(text, {sender, to}) if not over_limit(sender, n)]
+    cc = [n for n in live_mentions(text, {sender, to}) if may_reach(auth, gs, sender, n) and not over_limit(sender, n)]
     first, *copies = deliver(sender, [to, *cc], text)
     return JSONResponse({**first, "cc": copies})
 
@@ -224,8 +358,12 @@ async def prompt(request: Request) -> JSONResponse:
 
     For prompt hooks in any harness. Nothing mentioned, nothing sent: the hook then stays silent.
     """
+    auth: Auth = request.state.auth
     body = await request.json()
     sender, text = valid_name(body.get("sender")), str(body.get("text") or "")
+    if not auth.admin:
+        need(auth, *access.OWNING_ROLES)
+        bound(auth, sender, "send as")
     if not text.strip() or len(text) > config.MAX_TEXT:
         return JSONResponse({"sent": []})
     now, key = time.time(), (sender, hashlib.sha256(text.encode()).hexdigest())
@@ -234,38 +372,67 @@ async def prompt(request: Request) -> JSONResponse:
             del recent_prompts[k]
     if key in recent_prompts:
         return JSONResponse({"sent": recent_prompts[key][1]})
-    recipients = [n for n in live_mentions(text, {sender}) if not over_limit(sender, n)]
+    gs = grants()
+    recipients = [n for n in live_mentions(text, {sender}) if may_reach(auth, gs, sender, n) and not over_limit(sender, n)]
     sent = deliver(sender, recipients, text, via="user") if recipients else []
     recent_prompts[key] = (now, sent)
     return JSONResponse({"sent": sent})
 
 
 async def ack(request: Request) -> JSONResponse:
+    auth: Auth = request.state.auth
     body = await request.json()
     name = valid_name(body.get("name"))
+    if not auth.admin:
+        need(auth, "peer")
+        bound(auth, name, "read the mail of")
     store.ack(name, [int(s) for s in body.get("seqs", [])])
     store.touch(name)
     return JSONResponse({"ok": True})
 
 
+def seen_by(auth: Auth) -> Callable[[list[Row]], list[Row]] | None:
+    """What a scoped caller may read of a batch: messages between peers it can see, scrubbed."""
+    if auth.admin:
+        return None
+    ok = access.can_see
+    return lambda rows: [scrub(auth, m) for m in rows if ok(auth, m["sender"]) and ok(auth, m["recipient"])]
+
+
 async def history(request: Request) -> JSONResponse:
+    auth: Auth = request.state.auth
     name = valid_name(request.query_params.get("name"))
-    return JSONResponse(store.history(name, int(request.query_params.get("limit", "20"))))
+    need(auth, "peer", "observer")
+    if auth.role == "peer":
+        bound(auth, name, "read the history of")
+    if not access.can_see(auth, name):
+        return JSONResponse([])  # the same answer as for a name that never existed
+    rows = store.history(name, int(request.query_params.get("limit", "20")))
+    view = seen_by(auth)
+    return JSONResponse(view(rows) if view else rows)
 
 
 async def events(request: Request) -> EventSourceResponse:
+    auth: Auth = request.state.auth
     name = valid_name(request.query_params.get("name"))
     how = request.query_params.get("mode", "listen")
     if how not in MODES:
         raise Rejected(400, f"mode must be one of {MODES}")
+    if not auth.admin:
+        need(auth, "peer")
+        bound(auth, name, "listen as")
     store.ensure(name)
     store.touch(name)
-    return EventSourceResponse(stream(name, lambda after: store.pending(name, after), how), ping=15)
+    fetch = lambda after: store.pending(name, after)
+    return EventSourceResponse(stream(name, fetch, how, auth, seen_by(auth)), ping=15)
 
 
-async def tail(_: Request) -> EventSourceResponse:
+async def tail(request: Request) -> EventSourceResponse:
+    auth: Auth = request.state.auth
+    if not (auth.admin or auth.role == "observer"):
+        raise Rejected(403, "tail needs the admin token or an observer grant")
     start = store.last_seq()
-    return EventSourceResponse(stream(ALL, lambda after: store.since(max(after, start))), ping=15)
+    return EventSourceResponse(stream(ALL, lambda after: store.since(max(after, start)), "", auth, seen_by(auth)), ping=15)
 
 
 def _hostname(netloc: str) -> str:
@@ -275,13 +442,43 @@ def _hostname(netloc: str) -> str:
     return netloc.rsplit(":", 1)[0] if netloc.count(":") == 1 else netloc
 
 
+def _bearer(header: str) -> str:
+    scheme, _, value = header.partition(" ")
+    return value.strip() if scheme.lower() == "bearer" else ""
+
+
+def authenticate(given: str, token: str) -> Auth | None:
+    """The admin token, or a live grant's token; None for anything else."""
+    if not given:
+        return None
+    if token and hmac.compare_digest(given.encode(), token.encode()):
+        return Auth("admin", token_digest=access.digest(token))
+    if given.startswith(access.TOKEN_PREFIX) and (row := store.grant(token_sha256=access.digest(given))) and access.live(row):
+        store.used_grant(row["grant_id"], time.time())
+        return access.from_grant(row)
+    return None
+
+
+def _versioned(send: Send) -> Send:
+    """Every reply says which peerbus answers, so clients can tell a daemon older than themselves."""
+
+    async def wrapped(message: dict) -> None:  # type: ignore[type-arg]
+        if message["type"] == "http.response.start":
+            message["headers"] = [*message.get("headers", []), (b"x-peerbus-version", config.VERSION.encode())]
+        await send(message)
+
+    return wrapped
+
+
 class Guard:
     """Raw ASGI guard (no buffering, safe for SSE).
 
-    With a token (`peerbus token`), every request must carry it, local ones too: `tailscale serve`
-    proxies from 127.0.0.1, so the peer address proves nothing. Without one, only a local Host is
-    served, which stops DNS rebinding. Either way, writes from other websites are refused, so a web
-    page cannot type into agents; browser GETs pass, so the API can be opened in a tab.
+    With a token (`peerbus token`) or any grant (`peerbus access grant`), every request must carry a
+    token, local ones too: `tailscale serve` and ssh tunnels arrive from 127.0.0.1, so the peer
+    address proves nothing. What the token proves (admin or a grant) goes to the routes as
+    request.state.auth. Without either, only a local Host is served, which stops DNS rebinding.
+    Either way, writes from other websites are refused, so a web page cannot type into agents;
+    browser GETs pass, so the API can be opened in a tab.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -289,10 +486,11 @@ class Guard:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
+            send = _versioned(send)
             h = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
-            if token := config.serve_token():
-                given = h.get("authorization", "").removeprefix("Bearer ").strip()
-                if not hmac.compare_digest(given.encode(), token.encode()):
+            auth: Auth | None = ADMIN_LOCAL
+            if (token := config.serve_token()) or store.live_grants(time.time()):
+                if (auth := authenticate(_bearer(h.get("authorization", "")), token)) is None:
                     await self._refuse(scope, receive, send, 401, "this bus needs its token: peerbus connect URL TOKEN")
                     return
             elif _hostname(h.get("host", "")) not in LOCAL_HOSTS:
@@ -305,6 +503,7 @@ class Guard:
             if scope["method"] != "GET" and foreign:
                 await self._refuse(scope, receive, send, 403, "no writes from websites")
                 return
+            scope.setdefault("state", {})["auth"] = auth
         await self.app(scope, receive, send)
 
     @staticmethod
@@ -329,6 +528,8 @@ app = Starlette(
         Route("/api/v1/history", history),
         Route("/api/v1/events", events),
         Route("/api/v1/tail", tail),
+        Route("/api/v1/whoami", whoami),
+        Route("/api/v1/grants/kick", kick, methods=["POST"]),
     ],
     middleware=[Middleware(Guard)],
     exception_handlers={Rejected: on_rejected},

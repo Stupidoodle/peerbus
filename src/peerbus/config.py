@@ -11,6 +11,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 PACKAGE = "peerbus"
+try:
+    VERSION = metadata.version(PACKAGE)
+except metadata.PackageNotFoundError:
+    VERSION = "0"
 HOST = os.environ.get("PEERBUS_HOST", "127.0.0.1")
 PORT = int(os.environ.get("PEERBUS_PORT", "7787"))
 STATE = Path(
