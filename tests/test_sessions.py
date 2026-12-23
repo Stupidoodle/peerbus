@@ -95,16 +95,16 @@ def listener(bus: Bus, name: str) -> subprocess.Popen[str]:
 
 
 def test_one_message_goes_to_one_listener(qbus: Bus) -> None:
-    first = listener(qbus, "homelab")
-    assert until(lambda: "homelab" in names(qbus))
+    first = listener(qbus, "infra")
+    assert until(lambda: "infra" in names(qbus))
     time.sleep(1)
-    second = listener(qbus, "homelab")
+    second = listener(qbus, "infra")
     time.sleep(1.5)
-    assert send(qbus, "homelab", "DO ONCE")["status"] == 200
+    assert send(qbus, "infra", "DO ONCE")["status"] == 200
     assert "DO ONCE" in second.communicate(timeout=10)[0]
     time.sleep(1.5)
     assert first.poll() is None, "the older listener got the same message"
-    send(qbus, "homelab", "NEXT")  # the newer one is back once its agent is done, so the older one still waits
+    send(qbus, "infra", "NEXT")  # the newer one is back once its agent is done, so the older one still waits
     time.sleep(1)
     assert first.poll() is None, "the older listener took the next job while the newer one's agent was at work"
     out = first.communicate(timeout=15)[0]  # nobody came back: better late than never
@@ -124,30 +124,30 @@ def test_a_listener_ends_with_its_session_and_its_name_takes_no_mail(qbus: Bus, 
 def test_an_ended_session_is_refused_with_a_hint_not_a_guess(qbus: Bus) -> None:
     dead = subprocess.Popen(["true"])
     dead.wait()
-    join(qbus, "mirroir", pid=dead.pid)
-    join(qbus, "github-runner-setup", pid=os.getpid(), window="friend-2", folder="vitomed-mcp")
-    r = send(qbus, "mirroir", "x")
+    join(qbus, "backend", pid=dead.pid)
+    join(qbus, "ci-runner-setup", pid=os.getpid(), window="docs-2", folder="shop")
+    r = send(qbus, "backend", "x")
     assert r["status"] == 404 and "has ended" in str(r["error"]) and "ask the user" in str(r["error"])
-    r = send(qbus, "friend", "x")
-    assert r["status"] == 404 and "github-runner-setup (friend-2, vitomed-mcp)" in str(r["error"])
-    assert texts(qbus, "github-runner-setup") == []
+    r = send(qbus, "docs", "x")
+    assert r["status"] == 404 and "ci-runner-setup (docs-2, shop)" in str(r["error"])
+    assert texts(qbus, "ci-runner-setup") == []
 
 
 def test_mail_follows_a_rename_and_so_does_a_process_that_missed_it(qbus: Bus) -> None:
     me = os.getpid()
     join(qbus, "idle", pid=me)
-    join(qbus, "friend", pid=os.getppid())
-    qbus.call("POST", "/api/v1/rename", json={"old": "idle", "new": "offsec", "harness": "t", "pid": me, "host": "hub"})
-    r = send(qbus, "idle", "to the old name", "friend")
-    assert r["status"] == 200 and r["to"] == "offsec"
-    r = send(qbus, "friend", "sent under the old name", "idle")
+    join(qbus, "docs", pid=os.getppid())
+    qbus.call("POST", "/api/v1/rename", json={"old": "idle", "new": "api", "harness": "t", "pid": me, "host": "hub"})
+    r = send(qbus, "idle", "to the old name", "docs")
+    assert r["status"] == 200 and r["to"] == "api"
+    r = send(qbus, "docs", "sent under the old name", "idle")
     assert r["status"] == 200
-    assert names(qbus) == {"offsec", "friend"}, "the old name came back as a peer nobody reads"
-    last = qbus.call("GET", "/api/v1/history?name=friend").json()[-1]
-    assert last["sender"] == "offsec"
+    assert names(qbus) == {"api", "docs"}, "the old name came back as a peer nobody reads"
+    last = qbus.call("GET", "/api/v1/history?name=docs").json()[-1]
+    assert last["sender"] == "api"
     assert texts(qbus, "idle", "&mine=1") == ["to the old name", "sent under the old name"]
-    sent = qbus.call("POST", "/api/v1/prompt", json={"sender": "friend", "text": "@idle hey"}).json()["sent"]
-    assert [s["to"] for s in sent] == ["offsec"]
+    sent = qbus.call("POST", "/api/v1/prompt", json={"sender": "docs", "text": "@idle hey"}).json()["sent"]
+    assert [s["to"] for s in sent] == ["api"]
 
 
 def test_own_history_spans_a_rename(qbus: Bus) -> None:
@@ -160,12 +160,12 @@ def test_own_history_spans_a_rename(qbus: Bus) -> None:
 
 
 def test_the_window_name_is_an_address_unless_two_sessions_share_it(qbus: Bus) -> None:
-    join(qbus, "hinge-crm-empty-candidate-deck", pid=os.getpid(), window="crm")
-    join(qbus, "offsec.reviewer", pid=os.getpid(), window="crm", helper=True)
-    assert send(qbus, "crm", "hi")["to"] == "hinge-crm-empty-candidate-deck"
-    join(qbus, "second", pid=os.getppid(), window="crm")
-    r = send(qbus, "crm", "which one")
-    assert r["status"] == 409 and "hinge-crm-empty-candidate-deck or second" in str(r["error"])
+    join(qbus, "fix-empty-search-results", pid=os.getpid(), window="search")
+    join(qbus, "api.reviewer", pid=os.getpid(), window="search", helper=True)
+    assert send(qbus, "search", "hi")["to"] == "fix-empty-search-results"
+    join(qbus, "second", pid=os.getppid(), window="search")
+    r = send(qbus, "search", "which one")
+    assert r["status"] == 409 and "fix-empty-search-results or second" in str(r["error"])
     assert "which one" not in texts(qbus, "second")
 
 
@@ -185,12 +185,12 @@ def test_a_new_session_does_not_get_an_earlier_namesakes_mail(qbus: Bus) -> None
 
 def test_a_resumed_session_gets_the_mail_it_missed(qbus: Bus) -> None:
     old = subprocess.Popen(["sleep", "60"])
-    join(qbus, "crm", pid=old.pid, session="same")
-    send(qbus, "crm", "while you were out")
+    join(qbus, "search", pid=old.pid, session="same")
+    send(qbus, "search", "while you were out")
     old.kill()
     old.wait()
-    join(qbus, "crm", pid=os.getpid(), session="same")
-    assert "while you were out" in listener(qbus, "crm").communicate(timeout=15)[0]
+    join(qbus, "search", pid=os.getpid(), session="same")
+    assert "while you were out" in listener(qbus, "search").communicate(timeout=15)[0]
 
 
 def test_a_typed_name_that_reaches_nobody_is_reported(qbus: Bus) -> None:
@@ -200,7 +200,7 @@ def test_a_typed_name_that_reaches_nobody_is_reported(qbus: Bus) -> None:
         return qbus.call("POST", "/api/v1/prompt", json={"sender": "me", "text": text}).json()["missed"]
 
     assert missed("@bakend ping") == [{"name": "bakend", "near": ["backend"]}]
-    assert missed("send your findings via peerbus to the offsec session @offsec") == [{"name": "offsec", "near": []}]
+    assert missed("send your findings via peerbus to the api session @api") == [{"name": "api", "near": []}]
     assert missed("add @dataclass here and bump @types/node") == []
     assert missed("tell @backend hi") == []
 
@@ -218,19 +218,19 @@ sleep 60
 def test_after_agys_clear_mail_goes_to_the_conversation_on_screen(qbus: Bus, tmp_path: Path) -> None:
     shown = tmp_path / "antigravity-cli" / "presence"
     shown.mkdir(parents=True)
-    window = Agent(qbus, AGY, tmp_path / "homelab", SHOWN=str(shown), OUT=str(tmp_path), PY=PY)
+    window = Agent(qbus, AGY, tmp_path / "infra", SHOWN=str(shown), OUT=str(tmp_path), PY=PY)
     try:
         assert until(lambda: any(p["listening"] for p in qbus.call("GET", "/api/v1/peers").json()))
         (tmp_path / "clear").touch()
         time.sleep(4)
-        assert names(qbus) == {"homelab"}
-        assert send(qbus, "homelab", "CRM JOB")["status"] == 200
-        assert until(lambda: "CRM JOB" in (tmp_path / "B").read_text())
+        assert names(qbus) == {"infra"}
+        assert send(qbus, "infra", "FIRST JOB")["status"] == 200
+        assert until(lambda: "FIRST JOB" in (tmp_path / "B").read_text())
         time.sleep(1)
-        send(qbus, "homelab", "SECOND JOB")  # B has not listened again yet: it waits, it does not go to A
+        send(qbus, "infra", "SECOND JOB")  # B has not listened again yet: it waits, it does not go to A
         time.sleep(2)
         assert (tmp_path / "A").read_text() == ""
-        assert qbus.call("GET", "/api/v1/history?name=homelab").json()[-1]["delivered_at"] is None
+        assert qbus.call("GET", "/api/v1/history?name=infra").json()[-1]["delivered_at"] is None
     finally:
         window.close()
 
@@ -282,17 +282,17 @@ def test_a_claude_session_follows_its_own_name(qbus: Bus, tmp_path: Path) -> Non
     claude = tmp_path / "claude"
     claude.mkdir()
     listen = f"'{PY}' -m peerbus listen --hook & sleep 60"
-    hook = Agent(qbus, listen, tmp_path / "bumble-api", "claude", CLAUDE_CONFIG_DIR=str(claude))
+    hook = Agent(qbus, listen, tmp_path / "web-app", "claude", CLAUDE_CONFIG_DIR=str(claude))
     try:
-        assert until(lambda: names(qbus) == {"bumble-api"})
-        session_file(claude, hook.pid, name="Hinge CRM empty deck", nameSource="auto", sessionId="s")
-        assert until(lambda: names(qbus) == {"hinge-crm-empty-deck"})
-        session_file(claude, hook.pid, name="mirroir", nameSource="user", sessionId="s")
-        assert until(lambda: names(qbus) == {"mirroir"})
+        assert until(lambda: names(qbus) == {"web-app"})
+        session_file(claude, hook.pid, name="Fix empty search", nameSource="auto", sessionId="s")
+        assert until(lambda: names(qbus) == {"fix-empty-search"})
+        session_file(claude, hook.pid, name="backend", nameSource="user", sessionId="s")
+        assert until(lambda: names(qbus) == {"backend"})
         session_file(claude, hook.pid, sessionId="s2")  # /clear: no title yet, so it keeps its name
         time.sleep(1)
-        assert names(qbus) == {"mirroir"}
-        assert send(qbus, "bumble-api", "old name")["to"] == "mirroir"
+        assert names(qbus) == {"backend"}
+        assert send(qbus, "web-app", "old name")["to"] == "backend"
     finally:
         hook.close()
 
@@ -316,14 +316,14 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_where_a_name_comes_from(session: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert detect.default_name() == ("myrepo", "folder")
-    monkeypatch.setattr(detect, "window", lambda: "crm")
-    assert detect.default_name() == ("crm", "window")
+    monkeypatch.setattr(detect, "window", lambda: "search")
+    assert detect.default_name() == ("search", "window")
     session_file(session, os.getpid(), name="s052-84", nameSource="derived")
-    assert detect.default_name() == ("crm", "window")
-    session_file(session, os.getpid(), name="Hinge CRM", nameSource="auto")
-    assert detect.default_name() == ("hinge-crm", "title")
-    session_file(session, os.getpid(), name="mirroir", nameSource="user")
-    assert detect.default_name() == ("mirroir", "user")
+    assert detect.default_name() == ("search", "window")
+    session_file(session, os.getpid(), name="Fix login", nameSource="auto")
+    assert detect.default_name() == ("fix-login", "title")
+    session_file(session, os.getpid(), name="backend", nameSource="user")
+    assert detect.default_name() == ("backend", "user")
     monkeypatch.setenv("PEERBUS_NAME", "ci")
     assert detect.default_name() == ("ci", "env")
 
@@ -401,25 +401,25 @@ def test_a_command_that_hangs_is_given_up(tmp_path: Path) -> None:
 
 def test_long_titles_are_cut_after_a_word_and_helpers_fit() -> None:
     assert detect.slug("Claude.ai chat search and memory settings and more") == "claude.ai-chat-search-and-memory-settings"[:40].rpartition("-")[0]
-    name = detect.under("repo-onboarding-and-orientation", "simplelogin-audit")
-    assert name.endswith(".simplelogin-audit") and len(name) <= 40
+    name = detect.under("rewrite-the-checkout-and-payment-flow", "security-audit")
+    assert name.endswith(".security-audit") and len(name) <= 40
 
 
 def test_helpers_sit_under_the_session_that_started_them(qbus: Bus, tmp_path: Path) -> None:
     (tmp_path / "tool.sh").write_text(f"(exec -a agy /bin/bash -c '\"{PY}\" -m peerbus whoami; :')\n:\n")
     outer = f"'{PY}' -m peerbus whoami; /bin/bash '{tmp_path}/tool.sh'"
-    out = Agent(qbus, outer, tmp_path / "prosumer", "claude", CLAUDE_CONFIG_DIR=str(tmp_path)).output()
-    assert out.split() == ["prosumer", "prosumer.agy"]
+    out = Agent(qbus, outer, tmp_path / "notes", "claude", CLAUDE_CONFIG_DIR=str(tmp_path)).output()
+    assert out.split() == ["notes", "notes.agy"]
 
 
 def test_a_teammate_is_named_after_its_lead_and_itself(session: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     session_file(session, os.getppid(), sessionId="lead-id")
-    cmd = "claude --agent-id audit@x --agent-name simplelogin-audit --parent-session-id lead-id"
+    cmd = "claude --agent-id audit@x --agent-name security-audit --parent-session-id lead-id"
     monkeypatch.undo()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(session))
     monkeypatch.setattr(detect, "harness_process", lambda: (os.getpid(), "claude-code", cmd))
     detect.parent.cache_clear()
-    assert detect.parent() == (os.getppid(), "simplelogin-audit")
+    assert detect.parent() == (os.getppid(), "security-audit")
     detect.parent.cache_clear()
 
 

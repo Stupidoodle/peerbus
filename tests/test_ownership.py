@@ -60,28 +60,28 @@ def test_the_names_of_an_ended_session_do_not_lead_to_its_successor(qbus: Bus) -
 
 def test_mail_waits_for_its_session_whatever_took_the_name_since(qbus: Bus) -> None:  # noqa: F811
     first, second = subprocess.Popen(["sleep", "60"]), subprocess.Popen(["sleep", "60"])
-    join(qbus, "crm", pid=first.pid, session="a")
-    send(qbus, "crm", "for a")
+    join(qbus, "search", pid=first.pid, session="a")
+    send(qbus, "search", "for a")
     first.kill()
     first.wait()
-    join(qbus, "crm", pid=second.pid, session="b")
-    assert unread(qbus, "crm") == []
-    join(qbus, "crm-again", pid=ME, session="a")  # resumed, and called something else by now
-    assert unread(qbus, "crm-again") == ["for a"]
+    join(qbus, "search", pid=second.pid, session="b")
+    assert unread(qbus, "search") == []
+    join(qbus, "search-again", pid=ME, session="a")  # resumed, and called something else by now
+    assert unread(qbus, "search-again") == ["for a"]
     second.kill()
     second.wait()
 
 
 def test_a_resumed_session_that_learns_its_id_late_gets_its_mail(qbus: Bus) -> None:  # noqa: F811
     old = subprocess.Popen(["sleep", "60"])
-    join(qbus, "homelab", pid=old.pid, session="conv")
-    send(qbus, "homelab", "while you were out")
+    join(qbus, "infra", pid=old.pid, session="conv")
+    send(qbus, "infra", "while you were out")
     old.kill()
     old.wait()
-    join(qbus, "homelab", pid=ME)  # agy's MCP server: it cannot tell which conversation this is
-    join(qbus, "homelab", pid=ME, session="conv")  # its listener can
-    assert unread(qbus, "homelab") == ["while you were out"]
-    assert texts(qbus, "homelab", "&mine=1") == ["while you were out"]
+    join(qbus, "infra", pid=ME)  # agy's MCP server: it cannot tell which conversation this is
+    join(qbus, "infra", pid=ME, session="conv")  # its listener can
+    assert unread(qbus, "infra") == ["while you were out"]
+    assert texts(qbus, "infra", "&mine=1") == ["while you were out"]
 
 
 def test_released_clients_keep_their_mail_without_session_ids(qbus: Bus) -> None:  # noqa: F811
@@ -227,7 +227,7 @@ def test_the_window_name_follows_too(qbus: Bus, tmp_path: Path) -> None:  # noqa
     fake.mkdir()
     (fake / "tmux").write_text(f"#!/bin/sh\nprintf '0\\t%s\\n' \"$(cat '{tmp_path}/window')\"\n")
     (fake / "tmux").chmod(0o755)
-    (tmp_path / "window").write_text("crm")
+    (tmp_path / "window").write_text("search")
 
     def windows() -> dict[str, str]:
         return {p["name"]: p["window"] for p in qbus.call("GET", "/api/v1/peers").json()}
@@ -236,10 +236,10 @@ def test_the_window_name_follows_too(qbus: Bus, tmp_path: Path) -> None:  # noqa
     session = Agent(qbus, f"sleep 0.5; '{PY}' -m peerbus listen --hook & sleep 60", tmp_path / "repo", "claude", **env)
     session_file(tmp_path, session.pid, name="Some title", nameSource="auto", sessionId="s")
     try:
-        assert until(lambda: windows() == {"some-title": "crm"})
+        assert until(lambda: windows() == {"some-title": "search"})
         (tmp_path / "window").write_text("billing")
         assert until(lambda: windows() == {"some-title": "billing"})
-        assert send(qbus, "crm", "x")["status"] == 404
+        assert send(qbus, "search", "x")["status"] == 404
         assert send(qbus, "billing", "x")["to"] == "some-title"
     finally:
         session.close()
