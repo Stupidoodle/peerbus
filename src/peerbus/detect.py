@@ -1,5 +1,6 @@
 """What this process runs inside: which harness, under what name, and whether its channel is live."""
 
+import contextlib
 import functools
 import json
 import os
@@ -16,6 +17,8 @@ HARNESSES = {
 }
 # A window called after what runs in it was not named by anyone.
 UNNAMED = {*HARNESSES, "zsh", "bash", "sh", "fish", "tmux", "node", "bun", "python", "python3", "uv"}
+AGY_PRESENCE = "/antigravity-cli/presence/"
+_shown: dict[str, bool] = {}  # what the last look at each conversation said
 CHANNEL_FLAGS = ("--dangerously-load-development-channels", "--channels")
 
 
@@ -90,6 +93,33 @@ def conversation() -> str:
         return ""
     env = os.environ
     return env.get("ANTIGRAVITY_ROOT_CONVERSATION_ID") or env.get("ANTIGRAVITY_CONVERSATION_ID") or ""
+
+
+def _open_files(pid: int) -> list[str] | None:
+    if (fds := Path(f"/proc/{pid}/fd")).is_dir():  # Linux, where lsof is often missing
+        found = []
+        for fd in fds.iterdir():
+            with contextlib.suppress(OSError):
+                found.append(os.readlink(fd))
+        return found
+    out = _run("lsof", "-nP", "-a", "-p", str(pid), "-Fn", timeout=3)
+    return None if out is None else [line[1:] for line in out.splitlines() if line.startswith("n")]
+
+
+def on_screen(pid: int | None, conv: str) -> bool:
+    """Whether `conv` is the conversation agy shows. /clear leaves the old one running in the background, its
+    listener too; agy keeps a presence lock open only for the one on screen. No lock at all: assume it is.
+    A look that fails (a busy machine, no lsof) changes nothing."""
+    if pid is None or not conv:
+        return True
+    try:
+        files = _open_files(pid)
+    except OSError:
+        files = None
+    if files is not None:
+        shown = {Path(f).stem for f in files if AGY_PRESENCE in f}
+        _shown[conv] = not shown or conv in shown
+    return _shown.get(conv, True)
 
 
 def _claude_sessions() -> Path:

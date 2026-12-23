@@ -205,6 +205,36 @@ def test_a_typed_name_that_reaches_nobody_is_reported(qbus: Bus) -> None:
     assert missed("tell @backend hi") == []
 
 
+AGY = """
+exec 9<>"$SHOWN/A.lock"
+ANTIGRAVITY_CONVERSATION_ID=A "$PY" -m peerbus listen > "$OUT/A" 2>&1 &
+until [ -e "$OUT/clear" ]; do sleep 0.1; done
+exec 9>&-; exec 8<>"$SHOWN/B.lock"
+ANTIGRAVITY_CONVERSATION_ID=B "$PY" -m peerbus listen > "$OUT/B" 2>&1 &
+sleep 60
+"""
+
+
+def test_after_agys_clear_mail_goes_to_the_conversation_on_screen(qbus: Bus, tmp_path: Path) -> None:
+    shown = tmp_path / "antigravity-cli" / "presence"
+    shown.mkdir(parents=True)
+    window = Agent(qbus, AGY, tmp_path / "homelab", SHOWN=str(shown), OUT=str(tmp_path), PY=PY)
+    try:
+        assert until(lambda: any(p["listening"] for p in qbus.call("GET", "/api/v1/peers").json()))
+        (tmp_path / "clear").touch()
+        time.sleep(4)
+        assert names(qbus) == {"homelab"}
+        assert send(qbus, "homelab", "CRM JOB")["status"] == 200
+        assert until(lambda: "CRM JOB" in (tmp_path / "B").read_text())
+        time.sleep(1)
+        send(qbus, "homelab", "SECOND JOB")  # B has not listened again yet: it waits, it does not go to A
+        time.sleep(2)
+        assert (tmp_path / "A").read_text() == ""
+        assert qbus.call("GET", "/api/v1/history?name=homelab").json()[-1]["delivered_at"] is None
+    finally:
+        window.close()
+
+
 DRIVE = """
 import json, subprocess, sys, time
 p = subprocess.Popen([sys.executable, "-m", "peerbus", "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

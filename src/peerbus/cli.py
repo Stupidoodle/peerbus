@@ -237,9 +237,14 @@ def _hook_listen() -> None:
 
 def _session_wait(name: str, pid: int | None, mode: str, own: bool = True) -> tuple[str, list[dict[str, Any]]] | None:
     """Wait for mail for as long as the session lives (`own`: its own mail, under whatever name it has by then)."""
+    conv = detect.conversation()
     while True:
         name = identity.follow(name, pid) if own else name
-        got = _wait_watching(name, pid, mode, own)
+        while not detect.on_screen(pid, conv):  # agy was /cleared: this conversation runs on, its mail goes to the new one
+            if pid is not None and not identity.alive(pid):
+                return None
+            time.sleep(config.WATCH_S)
+        got = _wait_watching(name, pid, mode, conv, own)
         if got is None or (pid is not None and not identity.alive(pid)):
             if own:  # the session ended: free its name now. Mail it did not read waits in case it is resumed
                 with contextlib.suppress(client.BusError):
@@ -247,13 +252,13 @@ def _session_wait(name: str, pid: int | None, mode: str, own: bool = True) -> tu
             return None
         if isinstance(got, str):
             name = got
-        elif not own or identity.current(pid) == name:
+        elif detect.on_screen(pid, conv) and (not own or identity.current(pid) == name):
             return name, got
-        # else renamed a moment ago: not acknowledged, so whoever it is for now gets it instead
+        # else cleared or renamed a moment ago: not acknowledged, so whoever it is for now gets it instead
 
 
-def _wait_watching(name: str, pid: int | None, mode: str, own: bool) -> list[dict[str, Any]] | str | None:
-    """Wait for mail; every few seconds check the session: None if it ended, its new name if that changed."""
+def _wait_watching(name: str, pid: int | None, mode: str, conv: str, own: bool) -> list[dict[str, Any]] | str | None:
+    """Wait for mail; every few seconds check the session: None if it ended, its name if that or what it shows changed."""
     box: queue.Queue[Any] = queue.Queue()
     stop, conns = threading.Event(), []
 
@@ -276,7 +281,7 @@ def _wait_watching(name: str, pid: int | None, mode: str, own: bool) -> list[dic
             if pid is not None and not identity.alive(pid):
                 drop_stream()
                 return None
-            if (now := identity.follow(name, pid) if own else name) != name:
+            if (now := identity.follow(name, pid) if own else name) != name or not detect.on_screen(pid, conv):
                 drop_stream()
                 return now
             continue
