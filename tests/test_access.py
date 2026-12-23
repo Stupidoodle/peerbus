@@ -6,74 +6,16 @@ Run with `uv run pytest`.
 
 import json
 import os
-import socket
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
 from pathlib import Path
 
 import httpx2 as httpx
 import pytest
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
-
-
-class Bus:
-    def __init__(self, home: Path) -> None:
-        self.home, self.port = home, _free_port()
-        self.env = {**os.environ, "PEERBUS_HOME": str(home), "PEERBUS_PORT": str(self.port), "PEERBUS_HOSTNAME": "hub"}
-        for var in ("PEERBUS_URL", "PEERBUS_TOKEN", "PEERBUS_NAME"):
-            self.env.pop(var, None)
-        self.url = f"http://127.0.0.1:{self.port}"
-        self.proc: subprocess.Popen[bytes] | None = None
-
-    def start(self) -> None:
-        log = (self.home / "daemon.log").open("ab")
-        self.proc = subprocess.Popen([sys.executable, "-m", "peerbus", "serve"], env=self.env, stdout=log, stderr=log)
-        for _ in range(100):
-            try:
-                httpx.get(self.url + "/api/v1/whoami", timeout=1)
-                return
-            except httpx.TransportError:
-                time.sleep(0.1)
-        raise RuntimeError("daemon did not start")
-
-    def stop(self) -> None:
-        if self.proc:
-            self.proc.terminate()
-            self.proc.wait(10)
-
-    def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, "-m", "peerbus", *args], env=self.env, capture_output=True, text=True, timeout=30, check=False
-        )
-
-    def call(self, method: str, path: str, token: str | None = None, **kw: object) -> httpx.Response:
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
-        return httpx.request(method, self.url + path, headers=headers, timeout=10, **kw)  # type: ignore[arg-type]
-
-    def admin(self) -> str:
-        return (self.home / "token").read_text().strip()
-
-    def grant(self, *args: str) -> str:
-        r = self.cli("access", "grant", *args)
-        assert r.returncode == 0, r.stderr
-        return r.stdout.strip()
-
-
-@pytest.fixture
-def bus(tmp_path: Path) -> Iterator[Bus]:
-    b = Bus(tmp_path)
-    b.start()
-    yield b
-    b.stop()
+from conftest import Bus
 
 
 @pytest.fixture
