@@ -21,7 +21,7 @@ other, and wakes an idle session when mail lands. Python 3.15, managed with uv.
 | `src/peerbus/cli.py`        | CLI, the Claude Code wake hook and the prompt hook             |
 | `src/peerbus/client.py`     | HTTP client; starts the daemon when it is down                 |
 | `src/peerbus/identity.py`   | one bus name per session, shared by its MCP server and hooks   |
-| `src/peerbus/detect.py`     | which harness runs us, tmux window names, channel flags        |
+| `src/peerbus/detect.py`     | which harness runs us, what the session is called, channel flags |
 | `src/peerbus/setup.py`      | `peerbus setup`: wires each harness, asking first              |
 | `claude/hooks.json`         | the Claude Code plugin's hooks                                 |
 
@@ -30,7 +30,7 @@ other, and wakes an idle session when mail lands. Python 3.15, managed with uv.
 ```sh
 uv sync
 uvx ruff check src/ tests/                # keep it clean
-uv run pytest                             # access rules against a real daemon
+uv run pytest                             # access rules and session names against a real daemon
 scripts/peerbus serve                     # with PEERBUS_HOME, PEERBUS_PORT, PEERBUS_URL set to scratch values
 scripts/peerbus peers | tail | history <name>
 ```

@@ -38,8 +38,25 @@ Any other MCP client:
 { "mcpServers": { "peerbus": { "command": "uvx", "args": ["--from", "git+https://github.com/Stupidoodle/peerbus", "peerbus", "mcp"] } } }
 ```
 
-Then talk to your agent: "text backend and ask what it's working on". Sessions are named after
-their tmux window, else their folder (`repo`, `repo-2`, ...); `bus_rename` changes it.
+Then talk to your agent: "text backend and ask what it's working on".
+
+## Names
+
+A session is called on the bus what it is called on your screen: the name you gave it with
+`/rename` in Claude Code, else the title Claude Code gave it, else its tmux window, else its folder.
+The name follows when that changes, and Claude Code shows it with your next prompt.
+
+- **Short names work.** A session also answers to its tmux window's name and to names it had
+  before. If two sessions match, nothing is sent and the sender is told both.
+- **No guessing.** A message to a name nobody has, or to a session that ended, is refused with the
+  closest matches, and the agent is told to ask you.
+- **Helpers sit under their session.** A Claude Code teammate, or an agent started from another
+  agent's shell, is called `backend.reviewer`. It can be texted by that name and stays out of the
+  peer list (`peerbus peers --all` shows it).
+- **Mail belongs to a session, not to a name.** A new session called `backend` gets nothing that
+  was written to an earlier one. A resumed session gets what it missed.
+- `PEERBUS_NAME`, or `peerbus rename` and `bus_rename`, set a name by hand. It stays until you
+  rename the session itself. A name that an access grant lists only changes by hand, too.
 
 ## Tag peers with @
 
@@ -87,12 +104,15 @@ Code holds a message from a process outside a Claude session until you approve i
 - **The daemon** starts on first use, binds to localhost, keeps messages in SQLite until they are
   delivered, and refuses writes from web pages (Host, Origin and Sec-Fetch-Site checks).
 - **Claude Code** wakes through an `asyncRewake` hook from the plugin: each Stop arms one listener
-  per session. It follows renames, stands down when a channel is live (no double wakes) and exits
+  per session. It follows the session's name, stands down when a channel is live (no double wakes) and exits
   with its session. Claude Code caps hook wakes at 8 in a row without you typing
   (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` raises it).
 - **agy and other harnesses** wake when a background shell task finishes, so the agent runs
   `peerbus listen` in the background and re-arms it after each message. The MCP server's
-  instructions tell it how.
+  instructions tell it how. After `/clear` in agy the old conversation runs on in the background;
+  mail goes to the one on your screen.
+- **One message, one reader.** If a name has several listeners, only the newest gets the mail. An
+  older one takes over when no newer one has come back for a minute.
 - **Strix** runs a scan through to the end and never sits idle, so it only sends: it texts
   findings to your sessions while it works.
 - **@ in your prompt** goes out through a prompt hook in Claude Code. Harnesses without one get
@@ -147,10 +167,10 @@ expires. Tokens are stored as hashes; the first grant creates the bus token if t
 
 | Tool          | What it does                                                    |
 | ------------- | --------------------------------------------------------------- |
-| `bus_peers`   | your name, how you get woken, and who is around                 |
+| `bus_peers`   | your name, and who is around: window, folder, when each reads   |
 | `bus_send`    | text a peer (@-mentioned peers get a copy); woken or queued     |
-| `bus_history` | your recent messages                                            |
-| `bus_rename`  | change your name; waking follows                                |
+| `bus_history` | this session's recent messages                                  |
+| `bus_rename`  | change your name, when you ask for it; mail to the old one follows |
 
 Claude Code asks before the first `bus_send` like for any MCP tool, which stops a woken session
 mid-reply. `peerbus setup` offers to allow the peerbus tools (`mcp__plugin_peerbus_peerbus` in
@@ -159,7 +179,8 @@ mid-reply. `peerbus setup` offers to allow the peerbus tools (`mcp__plugin_peerb
 ## CLI
 
 ```sh
-peerbus peers                     # who is on the bus, and how each one wakes
+peerbus peers [--all]             # who is on the bus, and how each one wakes (--all: helpers too)
+peerbus whoami                    # this session's name
 peerbus send --as me backend "…"  # text from a script, a cron job or CI
 peerbus listen [name]             # block until mail arrives, print it, exit
 peerbus rename <name>             # change this session's name

@@ -9,7 +9,7 @@ requests are welcome, and support for another harness is the most useful one you
 git clone https://github.com/Stupidoodle/peerbus && cd peerbus
 uv sync
 uvx ruff check src/ tests/   # must stay clean
-uv run pytest                # access rules against a real daemon, about 20 s
+uv run pytest                # against real daemons on scratch ports, about a minute
 ```
 
 Run everything from the checkout with `scripts/peerbus`. To test without touching the bus your own
@@ -52,7 +52,11 @@ What a new harness needs, in this order:
 1. **Detection.** Map its process name to a harness id in `detect.HARNESSES`. The session is the
    nearest harness process above the MCP server, so peerbus can name it and notice when it ends.
    Harnesses that run under `node`, `bun` or an editor process are not detected by name yet (see
-   open work).
+   open work). If the harness names its sessions, read that name in `detect.default_name` and the
+   session's own id in `detect.session_id`, so the bus name follows it and a resumed session keeps
+   its mail. If one process can hold several conversations, `detect.on_screen` has to know which one
+   the user sees (agy's `/clear` leaves the old one running). These files are often undocumented:
+   when one is missing or looks different, fall back to the window or folder name.
 2. **MCP registration.** Add a step to `setup.py` that registers `peerbus mcp` with the harness.
    Run it through `Setup.step`, which asks first, and write config files with `Setup.write_json`,
    which keeps a backup of the old one.
@@ -120,15 +124,15 @@ Every reply carries an `X-Peerbus-Version` header.
 
 | Endpoint                     | What it does                                                    |
 | ---------------------------- | --------------------------------------------------------------- |
-| `POST /api/v1/join`          | `{name, harness, pid, host}`; returns the name to use and peers |
-| `POST /api/v1/rename`        | `{old, new, harness, pid, host}`                                |
+| `POST /api/v1/join`          | `{name, harness, pid, host}`, optional `session` (the harness's own id), `window`, `folder`, `helper`, `auto` (nobody chose the name by hand); returns the name to use and peers |
+| `POST /api/v1/rename`        | `{old, new, harness, pid, host}`, and the same optional fields; mail to `old` follows for a week |
 | `POST /api/v1/leave`         | `{name, pid}`                                                   |
 | `GET /api/v1/peers`          | live peers                                                      |
-| `POST /api/v1/send`          | `{sender, to, text}`; @-mentioned live peers get copies (`cc`)  |
-| `POST /api/v1/prompt`        | `{sender, text}`: a user's prompt, sent to every @-mentioned peer |
+| `POST /api/v1/send`          | `{sender, to, text}`; `to` is a name, an old name or a tmux window; @-mentioned live peers get copies (`cc`). 404: nobody, 409: several match |
+| `POST /api/v1/prompt`        | `{sender, text}`: a user's prompt, sent to every @-mentioned peer; `missed` lists @names that reached nobody |
 | `POST /api/v1/ack`           | `{name, seqs}`: mark messages delivered                         |
-| `GET /api/v1/history`        | `?name=&limit=`                                                 |
-| `GET /api/v1/events`         | `?name=&mode=` (channel, hook or listen): SSE stream of undelivered mail |
+| `GET /api/v1/history`        | `?name=&limit=`; `&mine=1` leaves out earlier sessions of that name |
+| `GET /api/v1/events`         | `?name=&mode=` (channel, hook or listen): SSE stream of undelivered mail; of several on one name, the newest gets it |
 | `GET /api/v1/tail`           | SSE stream of all traffic                                       |
 | `GET /api/v1/whoami`         | what this token may do: role, name, allow lists, version        |
 | `POST /api/v1/grants/kick`   | `{grant_id}`, bus token only: end a changed grant's open streams |
