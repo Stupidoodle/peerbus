@@ -31,6 +31,8 @@ ALL = "*"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,39}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 LOCAL_HOSTS = {config.HOST, "[::1]", *config.LOOPBACK}
+TAKEOVER_S = config.TAKEOVER_S  # how long a listener that was replaced waits before it takes over again
+LEASE_S = 10  # mail handed to one listener is offered to another only if it stays unacknowledged this long
 REMOTE_TTL_S = 3600  # a peer on another machine whose pid we cannot check counts as gone after an hour unheard
 
 store: Store  # opened by serve(), so importing this module touches no files
@@ -42,6 +44,8 @@ recent_prompts: dict[tuple[str, str], tuple[float, list[dict[str, object]]]] = {
 ADMIN_LOCAL = Auth("admin")  # no token and no grants on this bus: local clients act as anyone, as before
 RECHECK_S = 5  # an open stream re-checks its token this often, so a revoked or rotated one stops within seconds
 by_grant: defaultdict[str, set[asyncio.Event]] = defaultdict(set)  # open streams per grant, to end them on revoke
+line_up: defaultdict[str, list[asyncio.Event]] = defaultdict(list)  # listeners per name, oldest first: the last gets the mail
+leased: dict[int, tuple[asyncio.Event, float]] = {}  # message -> the listener it was handed to, until it is acknowledged
 
 
 class Rejected(Exception):
@@ -182,6 +186,17 @@ def still_valid(auth: Auth) -> bool:
     return not token and not store.live_grants(time.time())
 
 
+def not_leased(batch: list[Row], event: asyncio.Event) -> list[Row]:
+    """`batch` up to the first message another listener was just handed and has not acknowledged yet."""
+    now = time.time()
+    for seq in [s for s, (_, at) in leased.items() if at < now - LEASE_S]:
+        del leased[seq]
+    for i, m in enumerate(batch):
+        if m["seq"] in leased and leased[m["seq"]][0] is not event:
+            return batch[:i]
+    return batch
+
+
 async def stream(
     key: str,
     fetch: Callable[[int], list[Row]],
@@ -189,8 +204,14 @@ async def stream(
     auth: Auth = ADMIN_LOCAL,
     view: Callable[[list[Row]], list[Row]] | None = None,
 ) -> AsyncIterator[dict[str, str]]:
-    event = asyncio.Event()
+    """Batches for `key`. Of several listeners on one name only the newest gets mail: they are one session
+    listening twice, and work handed to both would be done twice. An older one steps in only when no newer one
+    has been there for a while: the newest leaves with each message and comes back when its agent is done."""
+    event, free_at = asyncio.Event(), 0.0
     waiters[key].add(event)
+    named = key != ALL
+    if named:
+        line_up[key].append(event)
     if auth.grant_id:
         by_grant[auth.grant_id].add(event)
     if how:
@@ -199,19 +220,29 @@ async def stream(
     try:
         while still_valid(auth):
             event.clear()
-            batch = fetch(after)
+            if named and line_up[key][-1] is not event:
+                free_at = float("inf")
+            elif free_at == float("inf"):
+                free_at = time.time() + TAKEOVER_S
+            batch = fetch(after) if free_at <= time.time() else []
+            if named:
+                batch = not_leased(batch, event)
             if batch:
                 after = batch[-1]["seq"]
+                if named:
+                    leased.update({m["seq"]: (event, time.time()) for m in batch})
                 if shown := (view(batch) if view else batch):
                     yield {"event": "messages", "id": str(after), "data": json.dumps(shown)}
                 continue
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(event.wait(), RECHECK_S)
+                await asyncio.wait_for(event.wait(), min(RECHECK_S, max(free_at - time.time(), 0) or RECHECK_S))
     finally:
         waiters[key].discard(event)
         by_grant[auth.grant_id or ""].discard(event)
         modes.pop(event, None)
-        if key != ALL:
+        if named:
+            line_up[key].remove(event)
+            notify(key)  # the next in line takes over
             store.touch(key)  # the TTL for peers on other machines counts from here, not from when they connected
 
 
@@ -391,7 +422,10 @@ async def ack(request: Request) -> JSONResponse:
     if not auth.admin:
         need(auth, "peer")
         bound(auth, name, "read the mail of")
-    store.ack(name, [int(s) for s in body.get("seqs", [])])
+    seqs = [int(s) for s in body.get("seqs", [])]
+    store.ack(name, seqs)
+    for seq in seqs:
+        leased.pop(seq, None)
     store.touch(name)
     return JSONResponse({"ok": True})
 

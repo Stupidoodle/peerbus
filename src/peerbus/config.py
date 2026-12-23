@@ -32,6 +32,7 @@ CHECKOUT = Path(__file__).resolve().parents[2]  # the repo root when running fro
 MAX_TEXT = 256_000
 PAIR_LIMIT = int(os.environ.get("PEERBUS_PAIR_LIMIT", "100"))  # 0 turns the loop guard off
 PAIR_WINDOW_S = 600
+TAKEOVER_S = float(os.environ.get("PEERBUS_TAKEOVER_S", "60"))
 
 
 def _read(path: Path) -> str:
