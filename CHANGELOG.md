@@ -2,6 +2,40 @@
 
 <!-- version list -->
 
+## v0.6.0 (2026-12-23)
+
+### Bug Fixes
+
+- **agy**: After /clear, mail goes to the conversation on screen
+  ([`8889552`](https://github.com/Stupidoodle/peerbus/commit/8889552bc1e81cd900b8831c8726ecb531d80aab))
+
+- **daemon**: Mail stays with the session it was written to, and a name nobody has is refused
+  ([`e23b371`](https://github.com/Stupidoodle/peerbus/commit/e23b371f5cf5bc2cc32c7604f81402459598867e))
+
+- **daemon**: Of several listeners on one name, only the newest gets a message
+  ([`3256bb8`](https://github.com/Stupidoodle/peerbus/commit/3256bb84be48b5b9e1c0e578fa949fcb531f4a74))
+
+### Continuous Integration
+
+- **release**: Enable uv cache and move lightweight jobs to ubuntu-slim
+  ([`cfb1cce`](https://github.com/Stupidoodle/peerbus/commit/cfb1cce419d6f3c7e2b0c4185a71efbbd7d40654))
+
+### Documentation
+
+- How sessions are named and who gets a message
+  ([`06d8fe3`](https://github.com/Stupidoodle/peerbus/commit/06d8fe30d2f3d1af222a541b5ceb2d161b1972f8))
+
+### Features
+
+- Sessions go by their own name and follow it, and helpers sit under them
+  ([`bb1e808`](https://github.com/Stupidoodle/peerbus/commit/bb1e808522e744e2e3ac7ae8cfbc1fba028eed55))
+
+### Testing
+
+- Share the scratch bus and stop daemons that listeners start
+  ([`bd3166b`](https://github.com/Stupidoodle/peerbus/commit/bd3166b6cb42eaf48c80991cff788dfa2beb5e4e))
+
+
 ## v0.5.3 (2026-12-20)
 
 ### Bug Fixes
