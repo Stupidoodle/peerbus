@@ -114,7 +114,7 @@ class Setup:
             "name": "peerbus",
             "transport": "stdio",
             "command": command,
-            "args": [*args, "mcp", "--name", "strix"],
+            "args": [*args, "mcp", "--name", "strix"],  # used outside tmux; in a window, its name is used
             "notes": "peerbus: text other agent sessions (Claude Code, agy). bus_peers, then bus_send(to, text).",
         })
         self.write_json(path, servers)

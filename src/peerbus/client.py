@@ -11,11 +11,15 @@ from typing import Any
 
 import httpx2 as httpx
 
-from peerbus import config
+from peerbus import config, detect
 
 
 class BusError(Exception):
     pass
+
+
+class Refused(BusError):
+    """The bus answered and said no, so trying the same again is no use."""
 
 
 def connection() -> dict[str, Any]:
@@ -24,8 +28,8 @@ def connection() -> dict[str, Any]:
     return {"base_url": config.url(), "headers": {"Authorization": f"Bearer {token}"} if token else {}}
 
 
-def _request(method: str, path: str, **kwargs: Any) -> httpx.Response:
-    with httpx.Client(**connection(), timeout=10) as c:
+def _request(method: str, path: str, timeout: float = 10, **kwargs: Any) -> httpx.Response:
+    with httpx.Client(**connection(), timeout=timeout) as c:
         return c.request(method, path, **kwargs)
 
 
@@ -36,17 +40,20 @@ def _error_text(r: httpx.Response) -> str:
         return f"HTTP {r.status_code}: {r.text[:300]}"
 
 
-def _call(method: str, path: str, **kwargs: Any) -> Any:
+def _call(method: str, path: str, quick: bool = False, **kwargs: Any) -> Any:
+    """`quick`, for a hook that a prompt waits for: give up after 1 s and leave a daemon that is down alone."""
     try:
         try:
-            r = _request(method, path, **kwargs)
+            r = _request(method, path, 1 if quick else 10, **kwargs)
         except httpx.ConnectError:
+            if quick:
+                raise
             ensure_daemon()
             r = _request(method, path, **kwargs)
     except httpx.TransportError as exc:  # timeouts too: a sleeping laptop or a hub across a flaky tunnel
         raise BusError(f"cannot reach the bus at {config.url()}: {exc!r}") from exc
     if r.is_error:
-        raise BusError(_error_text(r))
+        raise Refused(_error_text(r)) if r.status_code < 500 else BusError(_error_text(r))
     return r.json()
 
 
@@ -79,19 +86,36 @@ def ensure_daemon(wait_s: float = 8) -> None:
     raise BusError(f"daemon did not come up; see {config.STATE / 'daemon.log'}")
 
 
-def join(name: str, harness: str, pid: int | None = None) -> dict[str, Any]:
-    """Join; the reply's `name` is the one to use (the bus suffixes a name another live session holds)."""
-    return _call("POST", "/api/v1/join", json={"name": name, "harness": harness, "pid": pid, "host": config.HOSTNAME})
+def about() -> dict[str, Any]:
+    """How a person or an agent recognises this session besides its name; helpers go by their parent's window."""
+    helper = detect.parent() is not None
+    return {
+        "session": detect.session_id(found[0] if (found := detect.harness_process()) else None),
+        "window": "" if helper else detect.window(),
+        "folder": detect.folder(),
+        "helper": helper,
+    }
 
 
-def rename(old: str, new: str, harness: str, pid: int | None = None) -> dict[str, Any]:
-    body = {"old": old, "new": new, "harness": harness, "pid": pid, "host": config.HOSTNAME}
-    return _call("POST", "/api/v1/rename", json=body)
+def join(
+    name: str, harness: str, pid: int | None = None, auto: bool = False, what: dict[str, Any] | None = None, quick: bool = False
+) -> dict[str, Any]:
+    """Join; the reply's `name` is the one to use (the bus suffixes a name another live session holds).
+    `auto`: nobody chose this name by hand, so the bus may prefer one that a grant lists."""
+    body = {"name": name, "harness": harness, "pid": pid, "host": config.HOSTNAME, "auto": auto, **(what or about())}
+    return _call("POST", "/api/v1/join", quick, json=body)
 
 
-def leave(name: str, pid: int | None = None) -> None:
+def rename(
+    old: str, new: str, harness: str, pid: int | None = None, auto: bool = False, quick: bool = False
+) -> dict[str, Any]:
+    body = {"old": old, "new": new, "harness": harness, "pid": pid, "host": config.HOSTNAME, "auto": auto, **about()}
+    return _call("POST", "/api/v1/rename", quick, json=body)
+
+
+def leave(name: str, pid: int | None = None, quick: bool = False) -> None:
     """Take `name` off the bus; with a session pid, only if that session still owns it."""
-    _call("POST", "/api/v1/leave", json={"name": name, "pid": pid, "host": config.HOSTNAME})
+    _call("POST", "/api/v1/leave", quick, json={"name": name, "pid": pid, "host": config.HOSTNAME})
 
 
 def peers() -> list[dict[str, Any]]:
@@ -130,19 +154,20 @@ def send(sender: str, to: str, text: str) -> dict[str, Any]:
     return _call("POST", "/api/v1/send", json={"sender": sender, "to": to, "text": text})
 
 
-def prompt(sender: str, text: str, timeout: float = 3) -> list[dict[str, Any]]:
-    """Send what a person typed to every live peer it @-mentions; [] when it mentions none.
+def prompt(sender: str, text: str, timeout: float = 3) -> dict[str, list[dict[str, Any]]]:
+    """Send what a person typed to every live peer it @-mentions: who got it (`sent`), who does not exist (`missed`).
 
     For prompt hooks, which must never hold up a prompt: a short timeout, no daemon start.
     """
     with httpx.Client(**connection(), timeout=timeout) as c:
         r = c.post("/api/v1/prompt", json={"sender": sender, "text": text})
     r.raise_for_status()
-    return list(r.json().get("sent", []))
+    return {k: list(r.json().get(k, [])) for k in ("sent", "missed")}
 
 
-def history(name: str, limit: int = 20) -> list[dict[str, Any]]:
-    return _call("GET", "/api/v1/history", params={"name": name, "limit": limit})
+def history(name: str, limit: int = 20, mine: bool = False) -> list[dict[str, Any]]:
+    """Recent messages of a name; `mine`: only this session's own, not those of an earlier one called the same."""
+    return _call("GET", "/api/v1/history", params={"name": name, "limit": limit, **({"mine": 1} if mine else {})})
 
 
 def ack(name: str, seqs: list[int]) -> None:

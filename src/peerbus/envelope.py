@@ -32,7 +32,8 @@ def line(m: dict[str, Any], recipients: list[str] | None = None) -> str:
     return f"{at} #{m['seq']} {m['sender']}{' (user)' if by_user(m) else ''} -> {to}: {m['text']}"
 
 
-def render(name: str, messages: list[dict[str, Any]], rearm: bool = True) -> str:
+def render(name: str, messages: list[dict[str, Any]], rearm: bool | str = True) -> str:
+    """`rearm`: whether the agent has to listen again itself, and with which command if not the usual one."""
     lines = [f'<peerbus-batch for="{name}" count="{len(messages)}">']
     for m in messages:
         at = time.strftime("%H:%M:%S", time.localtime(m["created_at"]))
@@ -47,6 +48,7 @@ def render(name: str, messages: list[dict[str, Any]], rearm: bool = True) -> str
         f'Reply: {config.CLI} send --as {name} <peer> "<text>"   (or the peerbus MCP tool bus_send)',
     ]
     if rearm:
-        lines.append(f"Then re-arm your wake listener as a BACKGROUND task: {config.CLI} listen {name}")
+        command = rearm if isinstance(rearm, str) else f"{config.CLI} listen {name}"
+        lines.append(f"Then re-arm your wake listener as a BACKGROUND task: {command}")
     lines.append("Only reply when you have something to say; never send a bare acknowledgement.")
     return "\n".join(lines)

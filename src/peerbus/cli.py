@@ -32,16 +32,29 @@ lazy from peerbus import (
 
 def _join(a: argparse.Namespace) -> None:
     joined = client.join(a.name, a.harness or detect.harness(), identity.session_pid())
-    name = identity.adopt(a.name, joined["name"])
+    name = joined["name"]
     print(f"joined as {name}. peers: {', '.join(p['name'] for p in joined['peers'])}")
     print(f"arm your wake listener as a BACKGROUND task: {config.CLI} listen {name}")
 
 
-def _peers(_: argparse.Namespace) -> None:
+def _peers(a: argparse.Namespace) -> None:
+    helpers = 0
     for p in client.peers():
+        if p.get("helper") and not a.all:
+            helpers += 1
+            continue
         seen = time.strftime("%H:%M:%S", time.localtime(p["last_seen"]))
-        print(f"{p['name']:<24} {p.get('host') or '-':<14} {p['harness']:<14} {p['mode'] or 'asleep':<10} seen {seen}")
+        # A Claude Code session is always listening between turns: one that is not is in the middle of one.
+        how = p["mode"] or {"claude-code": "busy", "strix": "no wake"}.get(p["harness"], "asleep")
+        where = " ".join(x for x in (f"@{p['window']}" if p.get("window") else "", p.get("folder") or "") if x)
+        print(f"{p['name']:<40} {p.get('host') or '-':<18} {p['harness']:<12} {how:<8} seen {seen}  {where}".rstrip())
+    if helpers:
+        print(f"+ {helpers} helper{'s' if helpers > 1 else ''} of these sessions: {config.CLI} peers --all", file=sys.stderr)
     _warn_if_stale()
+
+
+def _whoami(_: argparse.Namespace) -> None:
+    print(_bound_name() or identity.claim())
 
 
 def _older(theirs: str, ours: str) -> bool:
@@ -142,10 +155,8 @@ def _connect(a: argparse.Namespace) -> None:
 
 
 def _rename(a: argparse.Namespace) -> None:
-    old = identity.claim()
-    renamed = client.rename(old, detect.slug(a.name), detect.harness(), identity.session_pid())
-    identity.rename(renamed["name"])
-    print(f"{old} is now {renamed['name']}")
+    old, new = identity.rename(detect.slug(a.name))
+    print(f"{old} is now {new}")
 
 
 def _leave(a: argparse.Namespace) -> None:
@@ -171,7 +182,11 @@ def _send(a: argparse.Namespace) -> None:
         raise client.BusError("say who you are: --as <your-name> (or set PEERBUS_NAME)")
     r = client.send(sender, a.to, " ".join(a.text))
     for s in [r, *r.get("cc", [])]:
-        print(f"sent #{s['seq']} to {s['to']} ({'woken now' if s['listening'] else 'queued until they listen'})")
+        print(f"sent #{s['seq']} to {s['to']} ({_when(s)})")
+
+
+def _when(sent: dict[str, Any]) -> str:
+    return "woken now" if sent["listening"] else f"queued, read {sent.get('wake') or 'once they listen'}"
 
 
 def _history(a: argparse.Namespace) -> None:
@@ -183,10 +198,14 @@ def _listen(a: argparse.Namespace) -> None:
     if a.hook:
         _hook_listen()
         return
-    name = a.name or _bound_name() or identity.claim()
-    batch = client.wait(name)
-    print(envelope.render(name, batch), flush=True)
-    client.ack(name, [m["seq"] for m in batch])
+    pid, name = identity.session_pid(), a.name or _bound_name() or identity.claim()
+    own = identity.mine(pid, a.name)  # else a script, or a name besides the session's
+    if own:
+        name = identity.join(identity.claim())
+    if got := _session_wait(name, pid, "listen", own):
+        name, batch = got
+        print(envelope.render(name, batch, f"{config.CLI} listen{'' if own else ' ' + name}"), flush=True)
+        client.ack(name, [m["seq"] for m in batch])
 
 
 def _hook_listen() -> None:
@@ -206,36 +225,41 @@ def _hook_listen() -> None:
     except BlockingIOError:
         return
     try:
-        name = identity.adopt(name, client.join(name, detect.harness(), pid)["name"])
-        _hook_wait(name, pid)
+        name = identity.join(name)
+        if got := _session_wait(name, pid, "hook"):
+            name, batch = got
+            print(envelope.render(name, batch, rearm=False), file=sys.stderr, flush=True)
+            client.ack(name, [m["seq"] for m in batch])
+            sys.exit(2)
     except client.BusError as exc:  # hub unreachable or token wrong: no error on every turn, a log line instead
-        with (config.STATE / "hook.log").open("a") as log:
-            log.write(f"{time.strftime('%F %T')} {name}: {exc}\n")
+        identity.note(f"{name}: {exc}")
 
 
-def _hook_wait(name: str, pid: int | None) -> None:
+def _session_wait(name: str, pid: int | None, mode: str, own: bool = True) -> tuple[str, list[dict[str, Any]]] | None:
+    """Wait for mail for as long as the session lives (`own`: its own mail, under whatever name it has by then)."""
     while True:
-        got = _wait_watching(name, pid)
-        if got is None:  # the session ended: free its name now, not after the remote TTL
-            with contextlib.suppress(client.BusError):
-                client.leave(name, pid)
-            return
+        name = identity.follow(name, pid) if own else name
+        got = _wait_watching(name, pid, mode, own)
+        if got is None or (pid is not None and not identity.alive(pid)):
+            if own:  # the session ended: free its name now. Mail it did not read waits in case it is resumed
+                with contextlib.suppress(client.BusError):
+                    client.leave(name, pid, quick=True)
+            return None
         if isinstance(got, str):
             name = got
-            continue
-        print(envelope.render(name, got, rearm=False), file=sys.stderr, flush=True)
-        client.ack(name, [m["seq"] for m in got])
-        sys.exit(2)
+        elif not own or identity.current(pid) == name:
+            return name, got
+        # else renamed a moment ago: not acknowledged, so whoever it is for now gets it instead
 
 
-def _wait_watching(name: str, pid: int | None) -> list[dict[str, Any]] | str | None:
-    """Wait for mail; every 5 s check the session: None if it ended, the new name if it was renamed."""
+def _wait_watching(name: str, pid: int | None, mode: str, own: bool) -> list[dict[str, Any]] | str | None:
+    """Wait for mail; every few seconds check the session: None if it ended, its new name if that changed."""
     box: queue.Queue[Any] = queue.Queue()
     stop, conns = threading.Event(), []
 
     def wait() -> None:
         try:
-            box.put(client.wait(name, "hook", stop, conns.append))
+            box.put(client.wait(name, mode, stop, conns.append))
         except Exception as exc:  # noqa: BLE001  any failure goes back to the waiting thread
             box.put(exc)
 
@@ -247,17 +271,27 @@ def _wait_watching(name: str, pid: int | None) -> list[dict[str, Any]] | str | N
     threading.Thread(target=wait, daemon=True).start()
     while True:
         try:
-            got = box.get(timeout=5)
+            got = box.get(timeout=config.WATCH_S)
         except queue.Empty:
             if pid is not None and not identity.alive(pid):
+                drop_stream()
                 return None
-            if (now := identity.current(pid)) and now != name:
+            if (now := identity.follow(name, pid) if own else name) != name:
                 drop_stream()
                 return now
             continue
         if isinstance(got, Exception):
             raise got
         return got
+
+
+def _no_peer(name: str) -> bool:
+    """An @word that Claude Code itself understands: a file in this folder, or a subagent."""
+    if name.startswith("agent-"):
+        return True
+    with contextlib.suppress(OSError):
+        return any(f.name.lower() == name for f in Path.cwd().iterdir())
+    return False
 
 
 def _prompt_hook() -> None:
@@ -268,23 +302,36 @@ def _prompt_hook() -> None:
     """
     try:
         text = str(json.loads(sys.stdin.read() or "{}").get("prompt") or "")
-        if "@" not in text:
-            return
-        name = identity.current(identity.session_pid()) or _bound_name() or identity.claim()
-        sent = client.prompt(name, text)
+        pid = identity.session_pid()
+        name = identity.current(pid) or _bound_name() or identity.claim()
+        name = identity.follow(name, pid, quick=True)
+        notes, shown = [], []
+        if not identity.told(pid, name):
+            notes.append(f"[peerbus] This session is called {name} on the bus now.")
+            shown.append(f"this session is @{name}")
+        reply = client.prompt(name, text) if "@" in text else {"sent": [], "missed": []}
     except Exception as exc:  # noqa: BLE001  a hook must never stand between the user and their agent
-        with contextlib.suppress(OSError), (config.STATE / "hook.log").open("a") as log:
-            log.write(f"{time.strftime('%F %T')} prompt hook: {exc!r}\n")
+        identity.note(f"prompt hook: {exc!r}")
         return
-    if not sent:
-        return
-    done = ", ".join(f"{s['to']} (#{s['seq']}, {'woken now' if s['listening'] else 'queued'})" for s in sent)
-    note = (
-        f"[peerbus] The user's message above was already delivered to {done}. Do not send it again with "
-        "bus_send; any reply arrives by itself. Carry on with the rest of the prompt, if there is any."
-    )
-    out = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": note}}
-    print(json.dumps({**out, "systemMessage": f"peerbus: sent to {done}"}))
+    if sent := reply["sent"]:
+        done = ", ".join(f"{s['to']} (#{s['seq']}, {_when(s)})" for s in sent)
+        notes.append(
+            f"[peerbus] The user's message above was already delivered to {done}. Do not send it again with "
+            "bus_send; any reply arrives by itself. Carry on with the rest of the prompt, if there is any."
+        )
+        shown.append(f"sent to {done}")
+    for m in reply["missed"]:
+        if _no_peer(m["name"]):
+            continue
+        near = f" (did you mean {' or '.join('@' + n for n in m['near'])}?)" if m["near"] else ""
+        notes.append(
+            f"[peerbus] @{m['name']} did not match one session on the bus, so nothing was sent to it{near}. "
+            "If the user meant a peer, ask which one; do not pick another one yourself."
+        )
+        shown.append(f"no session called @{m['name']}, nothing sent to it{near}")
+    if notes:
+        out = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "\n".join(notes)}}
+        print(json.dumps({**out, "systemMessage": f"peerbus: {'; '.join(shown)}"}))
 
 
 def _tail(_: argparse.Namespace) -> None:
@@ -318,7 +365,10 @@ def main() -> None:
     j.add_argument("name")
     j.add_argument("--harness", default="")
     j.set_defaults(fn=_join)
-    sub.add_parser("peers", help="who is on the bus").set_defaults(fn=_peers)
+    ps = sub.add_parser("peers", help="who is on the bus")
+    ps.add_argument("--all", action="store_true", help="also teammates and other helpers of these sessions")
+    ps.set_defaults(fn=_peers)
+    sub.add_parser("whoami", help="this session's name on the bus").set_defaults(fn=_whoami)
     rn = sub.add_parser("rename", help="change this session's bus name (its unread mail and waking follow)")
     rn.add_argument("name")
     rn.set_defaults(fn=_rename)
