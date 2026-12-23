@@ -13,9 +13,9 @@ MENTION = re.compile(r"(?:^|(?<=[\s(\[{,]))@([A-Za-z0-9][A-Za-z0-9._-]{0,39})(?!
 def mentions(text: str) -> list[str]:
     """The @names in `text`, lowercased, in order, each once."""
     plain = QUOTE.sub("", INLINE_CODE.sub("", FENCE.sub("", text)))
-    found: list[str] = []
+    found: dict[str, None] = {}  # in order, and fast for a text full of them
     for raw in MENTION.findall(plain):
         name = raw.rstrip("._-").lower()  # "@backend." at the end of a sentence
-        if name and name not in found:
-            found.append(name)
-    return found
+        if name:
+            found[name] = None
+    return list(found)

@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import difflib
 import hashlib
 import hmac
 import json
@@ -31,9 +32,11 @@ ALL = "*"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,39}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 LOCAL_HOSTS = {config.HOST, "[::1]", *config.LOOPBACK}
+REMOTE_TTL_S = 3600  # a peer whose pid we cannot check (another machine, a script) counts as gone after an hour unheard
+ALIAS_TTL_S = 7 * 86400  # how long a renamed session still gets mail sent to its old name
 TAKEOVER_S = config.TAKEOVER_S  # how long a listener that was replaced waits before it takes over again
+MAX_MENTIONS = 50  # @names looked at in one message
 LEASE_S = 10  # mail handed to one listener is offered to another only if it stays unacknowledged this long
-REMOTE_TTL_S = 3600  # a peer on another machine whose pid we cannot check counts as gone after an hour unheard
 
 store: Store  # opened by serve(), so importing this module touches no files
 waiters: defaultdict[str, set[asyncio.Event]] = defaultdict(set)
@@ -45,6 +48,7 @@ ADMIN_LOCAL = Auth("admin")  # no token and no grants on this bus: local clients
 RECHECK_S = 5  # an open stream re-checks its token this often, so a revoked or rotated one stops within seconds
 by_grant: defaultdict[str, set[asyncio.Event]] = defaultdict(set)  # open streams per grant, to end them on revoke
 line_up: defaultdict[str, list[asyncio.Event]] = defaultdict(list)  # listeners per name, oldest first: the last gets the mail
+ending: set[asyncio.Event] = set()  # streams on a name that moved: their clients reconnect under the new one
 leased: dict[int, tuple[asyncio.Event, float]] = {}  # message -> the listener it was handed to, until it is acknowledged
 
 
@@ -71,6 +75,10 @@ def alive(pid: int | None) -> bool:
     except PermissionError:
         pass
     return True
+
+
+def text_of(body: dict[str, object], key: str, limit: int = 80) -> str:
+    return " ".join(str(body.get(key) or "").split())[:limit]
 
 
 def pid_of(body: dict[str, object]) -> int | None:
@@ -103,9 +111,76 @@ def active(p: Row) -> bool:
         return False
     if listening(p["name"]):
         return True
-    if host == config.HOSTNAME:
+    if host == config.HOSTNAME and p["pid"]:
         return alive(p["pid"])
     return p["last_seen"] > time.time() - REMOTE_TTL_S
+
+
+def ended(p: Row) -> bool:
+    """Gone from this machine, so mail for it would never be read: its session is over, or no session ever had the
+    name (some process once sent under it), it has been silent for an hour and has never read a message. A mailbox
+    that a script reads now and then stays open, and a session on another machine may be asleep."""
+    if (p["host"] or config.HOSTNAME) != config.HOSTNAME or active(p):
+        return False
+    return bool(p["pid"]) or not store.ever_read(p["name"])
+
+
+class Directory:
+    """Who a name means, for one request."""
+
+    def __init__(self) -> None:
+        self.rows = {p["name"]: p for p in store.peers()}
+        self.aliases = store.aliases(time.time() - ALIAS_TTL_S)
+        self.windows: defaultdict[str, list[str]] = defaultdict(list)
+        for name, h in store.holders().items():
+            if h["window"] and not h["helper"] and (p := self.rows.get(name)) and active(p):
+                self.windows[h["window"]].append(name)
+
+    def find(self, asked: str, auth: Auth = ADMIN_LOCAL) -> list[str]:
+        """The sessions `asked` can mean: the one with that name, else those it leads to as a tmux window's name or
+        as a name a session had before. More than one: nobody can tell which. A scoped token gets exact names only,
+        or it would learn what else its peers, and those it may not see, are called."""
+        row = self.rows.get(asked)
+        if row and (active(row) or not auth.admin):
+            return [] if ended(row) else [asked]
+        if not auth.admin:
+            return []
+        if found := {*self.windows.get(asked, ()), *self.renamed(asked)}:
+            return sorted(found)
+        return [asked] if row and not ended(row) else []
+
+    def renamed(self, old: str) -> list[str]:
+        """The live session that was once called `old`, if there is one."""
+        row = self.rows.get(self.aliases.get(old, ""))
+        return [row["name"]] if row and active(row) else []
+
+
+def called_now(name: str, pid: int | None = None, host: str | None = None) -> str:
+    """The name of the session that calls itself `name`: a process started before a rename still uses the old one."""
+    row = store.get(name)
+    if pid and not (row and row["pid"] == pid) and (own := [p for p in store.peers() if (p["pid"], p["host"]) == (pid, host)]):
+        return str(own[0]["name"])
+    if row and (row["pid"] or listening(name)):
+        return name
+    return next(iter(Directory().renamed(name)), name)
+
+
+def grant_loses(old: str, new: str) -> bool:
+    """Whether a grant lists `old` but not `new`: a session that slips out of it would no longer be reached."""
+    lists = [g.allow_to + g.allow_from for g in grants()]
+    return any(access.matches(old, names) and not access.matches(new, names) for names in lists)
+
+
+def nobody(asked: str) -> str:
+    """Why `asked` cannot get mail and who was probably meant, for a sender that may see everyone."""
+    live = [p for p in peers() if not p["helper"]]
+    told = {p["name"]: p["name"] + (f" ({', '.join(x for x in (p['window'], p['folder']) if x)})" if p["folder"] else "") for p in live}
+    labels = {word: p["name"] for p in live for word in (p["folder"], p["window"], p["name"]) if word}
+    near = [labels[w] for w in difflib.get_close_matches(asked, labels, 5, 0.6)]
+    near += [n for w, n in labels.items() if len(asked) > 2 and asked in w]
+    why = f"the session {asked!r} has ended" if store.has(asked) else f"no peer named {asked!r}"
+    meant = f" Close matches: {', '.join(dict.fromkeys(told[n] for n in near))}." if near else ""
+    return f"{why}, nothing was sent.{meant} Do not pick another peer yourself: ask the user. peers: {', '.join(told.values()) or 'none'}"
 
 
 def grants() -> list[Auth]:
@@ -152,7 +227,8 @@ def visible_peers(auth: Auth) -> list[Row]:
     """The peers this token may know about; a scoped caller learns no other machine's name."""
     if auth.admin:
         return peers()
-    return [p if p["host"] == auth.host else {**p, "host": None} for p in peers() if access.can_see(auth, p["name"])]
+    hidden = {"host": None, "window": "", "folder": ""}
+    return [p if p["host"] == auth.host else {**p, **hidden} for p in peers() if access.can_see(auth, p["name"])]
 
 
 def scrub(auth: Auth, m: Row) -> Row:
@@ -165,13 +241,25 @@ def may_reach(auth: Auth, gs: list[Auth], sender: str, to: str) -> bool:
     return access.can_send_to(auth, to) and access.accepts(gs, to, sender)
 
 
+def wake(p: Row) -> str:
+    """When this peer reads a message sent now, in words an agent can pass on."""
+    if listening(p["name"]):
+        return "now"
+    return {
+        "claude-code": "when its current turn ends",
+        "strix": "only if it checks: Strix is never woken",
+    }.get(p["harness"], "once it listens again")
+
+
 def peers() -> list[Row]:
     """Peers whose session is still running (or who are listening); ended sessions drop off."""
-    rows = []
+    rows, holders = [], store.holders()
     for p in store.peers():
         if active(p):
+            h = holders.get(p["name"]) or {"window": "", "folder": "", "helper": 0}
+            more = {"window": h["window"], "folder": h["folder"], "helper": bool(h["helper"]), "wake": wake(p)}
             p.pop("pid")
-            rows.append({**p, "listening": listening(p["name"]), "mode": mode(p["name"])})
+            rows.append({**p, "listening": listening(p["name"]), "mode": mode(p["name"]), **more})
     return rows
 
 
@@ -218,7 +306,7 @@ async def stream(
         modes[event] = how
     after = 0
     try:
-        while still_valid(auth):
+        while still_valid(auth) and event not in ending:
             event.clear()
             if named and line_up[key][-1] is not event:
                 free_at = float("inf")
@@ -240,6 +328,7 @@ async def stream(
         waiters[key].discard(event)
         by_grant[auth.grant_id or ""].discard(event)
         modes.pop(event, None)
+        ending.discard(event)
         if named:
             line_up[key].remove(event)
             notify(key)  # the next in line takes over
@@ -252,7 +341,10 @@ async def join(request: Request) -> JSONResponse:
     harness = str(body.get("harness") or "unknown")[:40]
     if auth.admin:
         pid, host = pid_of(body), host_of(body)
-        name = free_name(valid_name(body.get("name")), host, pid)
+        name, window = valid_name(body.get("name")), text_of(body, "window", 40).lower()
+        if body.get("auto") and NAME_RE.match(window) and grant_loses(window, name) and not held_by_other(window, host, pid):
+            name = window  # a title would hide this session from a grant that lists its window's name
+        name = free_name(name, host, pid)
     else:  # the grant decides the name and the host; the body's pid only tells the grant's own sessions apart
         need(auth, "peer")
         pid, host, gid = pid_of(body), auth.host, auth.grant_id
@@ -265,8 +357,19 @@ async def join(request: Request) -> JSONResponse:
             prefix, n = auth.name_pattern[:-1], 1
             while held_by_other(name := f"{prefix}{n}", host, pid, gid):
                 n += 1
+    hold(name, pid, host, body, auth)
     store.join(name, harness, pid, host)
     return JSONResponse({"name": name, "peers": visible_peers(auth)})
+
+
+def hold(name: str, pid: int | None, host: str | None, body: dict[str, object], auth: Auth) -> None:
+    """Record which session has `name`. A grant's session gets no window: it could claim a name it was not given."""
+    window = text_of(body, "window", 40).lower() if auth.admin else ""
+    folder = text_of(body, "folder") if auth.admin else ""
+    session = text_of(body, "session")
+    if not auth.admin:  # its own ids only: another session's would hand it that one's shelved mail
+        session = f"{auth.grant_id}:{session}" if session and not auth.exact else ""
+    store.hold(name, pid, host, session, window, folder, bool(body.get("helper")) and not auth.exact, shared=auth.exact)
 
 
 async def rename(request: Request) -> JSONResponse:
@@ -275,6 +378,9 @@ async def rename(request: Request) -> JSONResponse:
     old, harness = valid_name(body.get("old")), str(body.get("harness") or "unknown")[:40]
     if auth.admin:
         pid, host, gid = pid_of(body), host_of(body), None
+        old = called_now(old, pid, host)
+        if body.get("auto") and grant_loses(old, valid_name(body.get("new"))):
+            raise Rejected(403, f"an access grant lists {old!r}: only a rename by hand changes that name")
     else:
         need(auth, "peer")
         if not auth.can_rename:
@@ -284,10 +390,17 @@ async def rename(request: Request) -> JSONResponse:
         pid, host, gid = pid_of(body), auth.host, auth.grant_id
     if held_by_other(old, host, pid, gid):  # not ours to move: join under the new name, leave `old` and its mail alone
         new = free_name(valid_name(body.get("new")), host, pid, gid)
+        hold(new, pid, host, body, auth)
         store.join(new, harness, pid, host)
     else:
         new = old if valid_name(body.get("new")) == old else free_name(valid_name(body.get("new")), host, pid, gid)
+        if new != old:
+            hold(new, pid, host, body, auth)
         store.rename(old, new, harness, pid, host)
+        if new != old:
+            store.alias(old, new)
+            ending.update(line_up.get(old, ()))
+            notify(old)
     notify(new)
     return JSONResponse({"name": new, "peers": visible_peers(auth)})
 
@@ -334,9 +447,26 @@ async def kick(request: Request) -> JSONResponse:
     return JSONResponse({"ok": True})
 
 
-def live_mentions(text: str, exclude: set[str]) -> list[str]:
+def live_mentions(text: str, exclude: set[str], who: Directory, auth: Auth) -> list[str]:
     """The @names in `text` that are live peers, minus `exclude`: a typo or a file path stays text."""
-    return [n for n in mentions(text) if n not in exclude and (row := store.get(n)) and active(row)]
+    found = [n for asked in mentions(text) if len(to := who.find(asked, auth)) == 1 for n in to]
+    return [n for n in dict.fromkeys(found) if n not in exclude and active(who.rows[n])][:MAX_MENTIONS]
+
+
+def missed(text: str, sender: str, who: Directory) -> list[dict[str, object]]:
+    """@names a person typed that reached nobody but were probably meant to: at the start of the prompt, in one
+    about peerbus, or close to a peer's name. Other @words (decorators, packages, handles) stay quiet."""
+    live = [p for p in peers() if not p["helper"] and p["name"] != sender]
+    words = {w for p in live for w in (p["name"], p["window"]) if w}
+    out: list[dict[str, object]] = []
+    for asked in mentions(text)[:MAX_MENTIONS]:
+        to = who.find(asked)
+        if len(to) == 1:
+            continue
+        near = to or difflib.get_close_matches(asked, words, 3, 0.75)
+        if near or text.lstrip().lower().startswith(f"@{asked}") or "peerbus" in text.lower():
+            out.append({"name": asked, "near": near})
+    return out
 
 
 def over_limit(sender: str, to: str) -> bool:
@@ -360,7 +490,7 @@ def deliver(
         others = [o for o in others if all(access.can_see(g, o) for g in readers)]
         seq = store.add(sender, to, text, group, json.dumps(others) if others else None, via)
         notify(to)
-        sent.append({"seq": seq, "to": to, "listening": listening(to)})
+        sent.append({"seq": seq, "to": to, "listening": listening(to), "wake": wake(store.get(to) or {"name": to, "harness": ""})})
     return sent
 
 
@@ -371,20 +501,28 @@ async def send(request: Request) -> JSONResponse:
     sender, to, text = valid_name(body.get("sender")), valid_name(body.get("to")), str(body.get("text") or "")
     if not text.strip() or len(text) > config.MAX_TEXT:
         raise Rejected(400, f"text must be 1-{config.MAX_TEXT} chars")
-    gs = grants()
+    gs, asked, who = grants(), to, Directory()
+    if auth.admin:
+        sender = called_now(sender)
     if not auth.admin:  # a peer it may not reach looks exactly like one that does not exist
         need(auth, *access.OWNING_ROLES)
         bound(auth, sender, "send as")
-        if not (may_reach(auth, gs, sender, to) and store.has(to)):
+        if not (may_reach(auth, gs, sender, to) and who.find(to, auth)):
             raise Rejected(404, f"no peer named {to!r}; peers: {[p['name'] for p in visible_peers(auth)]}")
-    elif not store.has(to):
-        raise Rejected(404, f"no peer named {to!r}; peers: {[p['name'] for p in peers()]}")
-    elif not access.accepts(gs, to, sender):
+    elif len(found := who.find(to)) != 1:
+        if found:
+            raise Rejected(409, f"{to!r} could be {' or '.join(found)}; nothing was sent. Use the full name, or ask the user which one.")
+        raise Rejected(404, nobody(to))
+    else:
+        to = found[0]
+    if to == sender != asked:
+        raise Rejected(400, f"{asked!r} is you, now called {to!r}; nothing was sent")
+    if auth.admin and not access.accepts(gs, to, sender):
         allowed = sorted({p for g in access.owners(gs, to) for p in (g.name_pattern, *g.allow_from)})
         raise Rejected(403, f"{to!r} only takes messages from: {', '.join(allowed)}")
     if over_limit(sender, to):
         raise Rejected(429, f"loop guard: {config.PAIR_LIMIT} messages between {sender} and {to} in 10 min")
-    cc = [n for n in live_mentions(text, {sender, to}) if may_reach(auth, gs, sender, n) and not over_limit(sender, n)]
+    cc = [n for n in live_mentions(text, {sender, to}, who, auth) if may_reach(auth, gs, sender, n) and not over_limit(sender, n)]
     first, *copies = deliver(sender, [to, *cc], text, sender_host=None if auth.admin else auth.host)
     return JSONResponse({**first, "cc": copies})
 
@@ -397,34 +535,37 @@ async def prompt(request: Request) -> JSONResponse:
     auth: Auth = request.state.auth
     body = await request.json()
     sender, text = valid_name(body.get("sender")), str(body.get("text") or "")
-    if not auth.admin:
+    if auth.admin:
+        sender = called_now(sender)
+    else:
         need(auth, *access.OWNING_ROLES)
         bound(auth, sender, "send as")
     if not text.strip() or len(text) > config.MAX_TEXT:
-        return JSONResponse({"sent": []})
+        return JSONResponse({"sent": [], "missed": []})
     now, key = time.time(), (sender, hashlib.sha256(text.encode()).hexdigest())
     for k, (at, _) in list(recent_prompts.items()):
         if at < now - PROMPT_REPEAT_S:
             del recent_prompts[k]
     if key in recent_prompts:
-        return JSONResponse({"sent": recent_prompts[key][1]})
-    gs = grants()
-    recipients = [n for n in live_mentions(text, {sender}) if may_reach(auth, gs, sender, n) and not over_limit(sender, n)]
+        return JSONResponse({"sent": recent_prompts[key][1], "missed": []})
+    gs, who = grants(), Directory()
+    named = live_mentions(text, {sender}, who, auth)
+    recipients = [n for n in named if may_reach(auth, gs, sender, n) and not over_limit(sender, n)]
     sent = deliver(sender, recipients, text, "user", None if auth.admin else auth.host) if recipients else []
     recent_prompts[key] = (now, sent)
-    return JSONResponse({"sent": sent})
+    return JSONResponse({"sent": sent, "missed": missed(text, sender, who) if auth.admin else []})
 
 
 async def ack(request: Request) -> JSONResponse:
     auth: Auth = request.state.auth
     body = await request.json()
     name = valid_name(body.get("name"))
-    if not auth.admin:
+    if auth.admin:
+        name = called_now(name)
+    else:
         need(auth, "peer")
         bound(auth, name, "read the mail of")
-    seqs = [int(s) for s in body.get("seqs", [])]
-    store.ack(name, seqs)
-    for seq in seqs:
+    for seq in store.ack(name, [int(s) for s in body.get("seqs", [])]):
         leased.pop(seq, None)
     store.touch(name)
     return JSONResponse({"ok": True})
@@ -452,7 +593,8 @@ async def history(request: Request) -> JSONResponse:
         limit = min(max(int(request.query_params.get("limit", "20")), 1), 500)
     except ValueError:
         raise Rejected(400, "limit must be a number") from None
-    rows = store.history(name, limit)
+    mine = request.query_params.get("mine")  # only this session's, not an earlier namesake's
+    rows = store.own_history(called_now(name) if auth.admin else name, limit) if mine else store.history(name, limit)
     view = seen_by(auth)
     return JSONResponse(view(rows) if view else rows)
 
@@ -463,7 +605,9 @@ async def events(request: Request) -> EventSourceResponse:
     how = request.query_params.get("mode", "listen")
     if how not in MODES:
         raise Rejected(400, f"mode must be one of {MODES}")
-    if not auth.admin:
+    if auth.admin:
+        name = called_now(name)
+    else:
         need(auth, "peer")
         bound(auth, name, "listen as")
     store.ensure(name, None if auth.admin else auth.host)

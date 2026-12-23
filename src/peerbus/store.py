@@ -42,6 +42,28 @@ CREATE TABLE IF NOT EXISTS grants (
     revoked_at   REAL,
     last_used_at REAL
 );
+CREATE TABLE IF NOT EXISTS holders (
+    name    TEXT PRIMARY KEY,
+    pid     INTEGER,
+    host    TEXT,
+    session TEXT NOT NULL,
+    since   REAL NOT NULL,
+    prior   TEXT NOT NULL,
+    prior_since REAL NOT NULL,
+    window  TEXT NOT NULL,
+    folder  TEXT NOT NULL,
+    helper  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS shelf (
+    seq     INTEGER PRIMARY KEY,
+    session TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS aliases (
+    old   TEXT PRIMARY KEY,
+    new   TEXT NOT NULL,
+    since REAL NOT NULL,
+    at    REAL NOT NULL
+);
 """
 GRANT_JSON = ("allow_to", "allow_from")
 
@@ -103,6 +125,77 @@ class Store:
             )
             self.leave(old)
 
+    # Holders: which session has a name, so its mail stays its own. A table of its own, so that an older
+    # daemon still opens this file.
+    def hold(
+        self, name: str, pid: int | None, host: str | None, session: str = "", window: str = "", folder: str = "",
+        helper: bool = False, shared: bool = False,
+    ) -> None:
+        """`name` now belongs to this session (`session`: the harness's id for it, '' if unknown). Call it before `join`.
+
+        Another session's unread mail was not written to the newcomer: it is shelved until the session it was for
+        comes back, under whatever name. A client that knows no ids (an older one) keeps the mail with the name, and
+        so does a `shared` name, which a grant gives to every session of a machine.
+        """
+        if pid is None:
+            return  # a script or a plain shell: no session to keep mail apart for
+        now, before = time.time(), self.holder(name)
+        same, since, prior, prior_since = False, now, "", 0.0
+        if before:
+            process = before["pid"] == pid and (before["host"] == host or None in (before["host"], host))
+            same = process or shared or not before["session"] or before["session"] == session
+            if same:
+                since, prior, prior_since = before["since"], before["prior"], before["prior_since"]
+            else:
+                prior, prior_since = before["session"], before["since"]
+            if process and session and session == prior:  # it did not know its id at first, or was resumed from inside
+                since, prior, prior_since = prior_since, "", 0.0
+            if same:
+                session = session or before["session"]
+        elif (row := self.get(name)) and row["pid"] in (None, pid):  # a peer from before this table
+            same, since = True, 0.0
+        if not same:
+            if before:
+                self._db.execute(
+                    "INSERT OR REPLACE INTO shelf SELECT seq, ? FROM messages WHERE recipient = ? AND delivered_at IS NULL",
+                    (before["session"], name),
+                )
+            self._db.execute("UPDATE messages SET delivered_at = 0 WHERE recipient = ? AND delivered_at IS NULL", (name,))
+            self._db.execute("DELETE FROM aliases WHERE new = ?", (name,))  # those led to the session that had it before
+        if session:
+            self._db.execute(
+                "UPDATE messages SET delivered_at = NULL, recipient = ? WHERE delivered_at = 0 AND seq IN "
+                "(SELECT seq FROM shelf WHERE session = ?)",
+                (name, session),
+            )
+            self._db.execute("DELETE FROM shelf WHERE session = ?", (session,))
+        self._db.execute(
+            "INSERT OR REPLACE INTO holders (name, pid, host, session, since, prior, prior_since, window, folder, helper) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, pid, host, session, since, prior, prior_since, window, folder, int(helper)),
+        )
+        self._db.execute("DELETE FROM aliases WHERE old = ?", (name,))
+
+    def holder(self, name: str) -> Row | None:
+        rows = self._rows("SELECT * FROM holders WHERE name = ?", name)
+        return rows[0] if rows else None
+
+    def holders(self) -> dict[str, Row]:
+        return {r["name"]: r for r in self._rows("SELECT * FROM holders")}
+
+    def alias(self, old: str, new: str) -> None:
+        """Mail for `old` goes to `new` from now on, until a session takes the name `old`."""
+        since = held["since"] if (held := self.holder(old)) else 0.0
+        self._db.execute("UPDATE aliases SET new = ? WHERE new = ?", (new, old))  # names from before `old` lead on too
+        self._db.execute("DELETE FROM aliases WHERE old = ?", (new,))
+        self._db.execute(
+            "INSERT OR REPLACE INTO aliases (old, new, since, at) VALUES (?, ?, ?, ?)", (old, new, since, time.time())
+        )
+        self._db.execute("DELETE FROM holders WHERE name = ?", (old,))
+
+    def aliases(self, after: float) -> dict[str, str]:
+        return {r["old"]: r["new"] for r in self._rows("SELECT old, new FROM aliases WHERE at > ?", after)}
+
     def touch(self, name: str) -> None:
         self._db.execute("UPDATE peers SET last_seen = ? WHERE name = ?", (time.time(), name))
 
@@ -137,18 +230,38 @@ class Store:
     def last_seq(self) -> int:
         return int(self._db.execute("SELECT COALESCE(MAX(seq), 0) FROM messages").fetchone()[0])
 
-    def ack(self, recipient: str, seqs: list[int]) -> None:
-        self._db.executemany(
-            "UPDATE messages SET delivered_at = ? WHERE recipient = ? AND seq = ? AND delivered_at IS NULL",
-            [(time.time(), recipient, s) for s in seqs],
-        )
+    def ack(self, recipient: str, seqs: list[int]) -> list[int]:
+        """Mark messages delivered; the ones that were this recipient's to acknowledge."""
+        sql = "UPDATE messages SET delivered_at = ? WHERE recipient = ? AND seq = ? AND delivered_at IS NULL"
+        return [s for s in seqs if self._db.execute(sql, (time.time(), recipient, s)).rowcount]
 
-    def history(self, name: str, limit: int) -> list[Row]:
+    def ever_read(self, recipient: str) -> bool:
+        sql = "SELECT 1 FROM messages WHERE recipient = ? AND delivered_at > 0 LIMIT 1"
+        return self._db.execute(sql, (recipient,)).fetchone() is not None
+
+    def own_history(self, name: str, limit: int) -> list[Row]:
+        """What the session called `name` sent and received, under its earlier names too, without the mail of
+        sessions that had one of these names before it."""
+        held = self.holder(name)
+        rows = {m["seq"]: m for m in self.history(name, limit, held["since"] if held else 0.0)}
+        for a in self._rows("SELECT * FROM aliases WHERE new = ?", name):
+            rows |= {m["seq"]: m for m in self.history(a["old"], limit, a["since"], a["at"])}
+        return [rows[seq] for seq in sorted(rows)[-limit:]]
+
+    def history(self, name: str, limit: int, since: float = 0.0, until: float = 1e12) -> list[Row]:
+        """What `name` sent and received, oldest first. With `since`/`until`, what it read or still has unread from
+        that time: mail that a rename brought along was written before the name existed."""
         rows = self._rows(  # what `name` sent to several peers shows once, as its first copy
-            "SELECT * FROM messages m WHERE recipient = ? OR (sender = ? AND (group_id IS NULL OR seq = "
+            "SELECT * FROM messages m WHERE (recipient = ? AND (? = 0 OR delivered_at IS NULL OR delivered_at BETWEEN "
+            "? AND ?)) OR (sender = ? AND created_at BETWEEN ? AND ? AND (group_id IS NULL OR seq = "
             "(SELECT MIN(seq) FROM messages WHERE group_id = m.group_id))) ORDER BY seq DESC LIMIT ?",
             name,
+            since,
+            since,
+            until,
             name,
+            since,
+            until,
             limit,
         )
         return rows[::-1]
