@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v0.6.1 (2026-12-29)
+
+### Bug Fixes
+
+- **claude**: Only what the user typed goes to the peers they name
+  ([`86365e7`](https://github.com/Stupidoodle/peerbus/commit/86365e70cc5e9f4a5b3ba453a0a348569bb83559))
+
+### Testing
+
+- Use made-up session names
+  ([`3d01216`](https://github.com/Stupidoodle/peerbus/commit/3d012165eaf78a384008e73aebb88ebc81edae6f))
+
+
 ## v0.6.0 (2026-12-23)
 
 ### Bug Fixes
