@@ -299,14 +299,25 @@ def _no_peer(name: str) -> bool:
     return False
 
 
+# What Claude Code itself puts to the agent as a prompt opens with one of these: news of a background
+# task or a stop hook, a channel's turn, a peer's or teammate's message, a command and its output.
+_AUTOMATIC = re.compile(
+    r"\s*(?:\[SYSTEM NOTIFICATION\b|<(?:task-notification|channel|peerbus-batch|cross-session-message"
+    r"|teammate-message|system-reminder|local-command-[a-z]+|command-(?:name|message)|bash-[a-z]+)[\s>])"
+)
+
+
 def _prompt_hook() -> None:
     """Prompt hook (Claude Code UserPromptSubmit): send what the user typed to every live peer it
     @-mentions, then tell the session's agent it went out, so the agent knows and does not resend.
 
+    A prompt nobody typed is sent to no one: it would reach the peer as the user's own words.
     It fails open: no @, no bus, an old daemon or any error, and the prompt goes on untouched.
     """
     try:
         text = str(json.loads(sys.stdin.read() or "{}").get("prompt") or "")
+        if _AUTOMATIC.match(text):
+            return
         pid = identity.session_pid()
         name = identity.current(pid) or _bound_name() or identity.claim()
         name = identity.follow(name, pid, quick=True)

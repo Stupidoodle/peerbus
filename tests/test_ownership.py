@@ -263,6 +263,30 @@ def test_the_prompt_hook_warns_about_peers_not_about_files(qbus: Bus, tmp_path: 
     ]
 
 
+AUTOMATIC = [
+    "<task-notification>\n<summary>Stop hook feedback: ask @other</summary>\n</task-notification>",
+    "[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis came from @other.",
+    '<channel source="peerbus" from="boss">@other please look</channel>',
+    "<peerbus-batch>@other please look</peerbus-batch>",
+    '<teammate-message teammate_id="lead">@other is done</teammate-message>',
+]
+
+
+def test_only_what_the_user_typed_goes_out(qbus: Bus, tmp_path: Path) -> None:  # noqa: F811
+    """Bug: news of a background task that named a peer reached that peer as the user's own words."""
+    typed = "@other why does it start with <task-notification>?"
+    for i, prompt in enumerate([*AUTOMATIC, typed]):
+        (tmp_path / f"{i}.json").write_text(json.dumps({"prompt": prompt}))
+    script = f'"$PY" -m peerbus whoami > /dev/null; for f in "{tmp_path}"/?.json; do "$PY" -m peerbus prompt --hook < "$f"; done'
+    other = listener(qbus, "other")
+    try:
+        assert until(lambda: "other" in names(qbus))
+        Agent(qbus, script, tmp_path / "repo", "claude", CLAUDE_CONFIG_DIR=str(tmp_path), PY=PY).output()
+        assert texts(qbus, "other") == [typed]
+    finally:
+        other.kill()
+
+
 CHANNEL = r"""
 import json, subprocess, sys, threading, time
 p = subprocess.Popen([sys.executable, "-m", "peerbus", "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
